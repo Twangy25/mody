@@ -1,8 +1,16 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+
 // ==========================================
-// MODY — основная логика 
+// MODY — основная логика (js/main.js)
 // ==========================================
 
-const STORAGE_KEY = 'mody_database';
+// База данных (Supabase). Ключи лежат в js/config.js
+const IMAGES_BUCKET = 'mod-images';
+const IMAGES_URL_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/${IMAGES_BUCKET}/`;
+const dbReady = SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('YOUR')
+             && !!SUPABASE_KEY && !SUPABASE_KEY.includes('YOUR');
+const supabase = dbReady ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const HOME_TITLE = 'MODY — Платформа модов';
 
 // Архив мода
@@ -17,7 +25,6 @@ const IMAGE_MAX_SIDE = 1280;              // фото уменьшаются д�
 const IMAGE_QUALITY = 0.75;               // качество JPEG при сжатии
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const IMAGE_DEFAULT_HINT = `PNG, JPG или WEBP – до ${MAX_IMAGES} фото, первое станет обложкой`;
-const IMAGE_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 // ---------- Список игр (единый источник для слайдера, страницы «Все игры» и select'ов) ----------
 // Чтобы добавить игру — просто добавь строку сюда.
@@ -30,22 +37,7 @@ const GAMES = [
     { name: 'The Witcher 3',               color: '#1e3a8a', gradient: 'linear-gradient(135deg, #1e3a8a, #172554)' },
     { name: 'Rimworld',                    color: '#9a3412', gradient: 'linear-gradient(135deg, #9a3412, #431407)' },
     { name: 'HOI 4',                       color: '#3f3f46', gradient: 'linear-gradient(135deg, #3f3f46, #18181b)' },
-    { name: 'Factorio',                    color: '#a16207', gradient: 'linear-gradient(135deg, #a16207, #422006)' },
-    { name: 'The Sims 4',                  color: '#0e7490', gradient: 'linear-gradient(135deg, #0e7490, #083344)' },
-    { name: 'Fallout 4',                   color: '#4d7c0f', gradient: 'linear-gradient(135deg, #4d7c0f, #1a2e05)' },
-    { name: 'Starfield',                   color: '#0369a1', gradient: 'linear-gradient(135deg, #0369a1, #082f49)' },
-    { name: 'Stardew Valley',              color: '#15803d', gradient: 'linear-gradient(135deg, #15803d, #052e16)' },
-    { name: 'Terraria',                    color: '#be123c', gradient: 'linear-gradient(135deg, #be123c, #4c0519)' },
-    { name: 'Kerbal Space Program',        color: '#0f766e', gradient: 'linear-gradient(135deg, #0f766e, #042f2e)' },
-    { name: 'Cities: Skylines',            color: '#1d4ed8', gradient: 'linear-gradient(135deg, #1d4ed8, #1e1b4b)' },
-    { name: 'Euro Truck Simulator 2',      color: '#b45309', gradient: 'linear-gradient(135deg, #b45309, #451a03)' },
-    { name: 'Grand Theft Auto V',          color: '#c026d3', gradient: 'linear-gradient(135deg, #c026d3, #4a044e)' },
-    { name: 'Mount & Blade II: Bannerlord', color: '#78350f', gradient: 'linear-gradient(135deg, #78350f, #292524)' },
-    { name: 'Dark Souls III',              color: '#44403c', gradient: 'linear-gradient(135deg, #44403c, #0c0a09)' },
-    { name: 'Elden Ring',                  color: '#92400e', gradient: 'linear-gradient(135deg, #92400e, #1c1917)' },
-    { name: 'Valheim',                     color: '#0891b2', gradient: 'linear-gradient(135deg, #0891b2, #164e63)' },
-    { name: 'Project Zomboid',             color: '#7f1d1d', gradient: 'linear-gradient(135deg, #7f1d1d, #2a0a0a)' },
-    { name: 'Satisfactory',                color: '#f59e0b', gradient: 'linear-gradient(135deg, #f59e0b, #451a03)' }
+    { name: 'Factorio',                    color: '#a16207', gradient: 'linear-gradient(135deg, #a16207, #422006)' }
 ];
 const DEFAULT_GRADIENT = 'linear-gradient(135deg, #1e293b, #0f172a)';
 
@@ -85,33 +77,89 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-// Безопасная работа с localStorage
-function loadMods() {
-    try {
-        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        return Array.isArray(data) ? data : [];
-    } catch {
-        return [];
-    }
+// ---------- Работа с базой данных (Supabase) ----------
+
+const modsCache = new Map(); // id -> мод (чтобы открывать детальную страницу без повторного запроса)
+
+function rowToMod(row) {
+    return {
+        id: String(row.id),
+        game: row.game,
+        title: row.title,
+        description: row.description,
+        category: row.category,
+        version: row.version,
+        author: row.author,
+        fileName: row.file_name,
+        fileSize: row.file_size || 0,
+        images: Array.isArray(row.images) ? row.images : [],
+        createdAt: row.created_at
+    };
 }
 
-// Возвращает true, если сохранение удалось (false — например, закончилось место)
-function saveMods(mods) {
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(mods));
-        return true;
-    } catch (err) {
-        console.error('Не удалось сохранить моды:', err);
-        return false;
-    }
+async function fetchMods() {
+    const { data, error } = await supabase
+        .from('mods')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+    if (error) throw error;
+    return data.map(rowToMod);
 }
 
-// Только наши собственные dataURL с картинками (защита от подмены данных в localStorage)
+// Сначала загружаем фото в Storage, затем сохраняем запись о моде в таблицу
+async function createMod(mod, imageDataUrls) {
+    const paths = [];
+    for (let i = 0; i < imageDataUrls.length; i++) {
+        const blob = await (await fetch(imageDataUrls[i])).blob();
+        const path = `${mod.id}/${i}.jpg`;
+        const { error } = await supabase.storage
+            .from(IMAGES_BUCKET)
+            .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+        if (error) throw error;
+        paths.push(path);
+    }
+
+    const images = paths.map(p => supabase.storage.from(IMAGES_BUCKET).getPublicUrl(p).data.publicUrl);
+
+    const { error } = await supabase.from('mods').insert({
+        id: mod.id,
+        game: mod.game,
+        title: mod.title,
+        description: mod.description,
+        category: mod.category,
+        version: mod.version,
+        author: mod.author,
+        file_name: mod.fileName,
+        file_size: mod.fileSize,
+        images
+    });
+    if (error) throw error;
+
+    return { ...mod, images, createdAt: new Date().toISOString() };
+}
+
+// Принимаем только картинки из нашего бакета (защита от подставных ссылок в базе)
+function isSafeImageUrl(src) {
+    return typeof src === 'string' && src.startsWith(IMAGES_URL_PREFIX) && !/['"()\s]/.test(src);
+}
+
 function safeImages(mod) {
     if (!Array.isArray(mod?.images)) return [];
-    return mod.images
-        .filter(src => typeof src === 'string' && IMAGE_RE.test(src))
-        .slice(0, MAX_IMAGES);
+    return mod.images.filter(isSafeImageUrl).slice(0, MAX_IMAGES);
+}
+
+// Сообщение в сетке модов («Загружаем…», ошибка). Пустой текст — убрать сообщение.
+function showModsNotice(text) {
+    if (!modsGrid) return;
+    let notice = modsGrid.querySelector('.mods-notice');
+    if (!text) { notice?.remove(); return; }
+    if (!notice) {
+        notice = document.createElement('div');
+        notice.className = 'mods-notice';
+        modsGrid.prepend(notice);
+    }
+    notice.textContent = text;
 }
 
 function setTextById(id, text) {
@@ -427,7 +475,7 @@ const imageHint = document.getElementById('imageHint');
 
 let selectedImages = []; // dataURL уже сжатых фото; первое — обложка
 
-// Уменьшаем фото и переводим в JPEG, чтобы они поместились в localStorage
+// Уменьшаем фото и переводим в JPEG, чтобы быстрее загружались и занимали меньше места
 function compressImage(file) {
     return new Promise((resolve, reject) => {
         const url = URL.createObjectURL(file);
@@ -532,7 +580,7 @@ function createModCard(mod) {
     const category = escapeHtml(mod.category || 'Разное');
     const title = escapeHtml(mod.title || 'Без названия');
     const desc = escapeHtml(mod.description || 'Описание отсутствует.');
-    const author = escapeHtml(mod.author || 'Вы');
+    const author = escapeHtml(mod.author || 'Гость');
     const id = escapeHtml(mod.id);
 
     return `
@@ -557,9 +605,15 @@ function createModCard(mod) {
     `;
 }
 
-document.getElementById('uploadForm')?.addEventListener('submit', (e) => {
+document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
 
+    if (!supabase) {
+        alert('База данных не подключена: заполни js/config.js.');
+        return;
+    }
+
+    const form = e.target;
     const file = fileInput?.files[0];
     if (!file) {
         alert('Прикрепи архив мода.');
@@ -567,47 +621,75 @@ document.getElementById('uploadForm')?.addEventListener('submit', (e) => {
     }
     if (!handleFileSelected(file)) return;
 
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const submitText = submitBtn?.textContent;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Публикуем…';
+    }
+
     const newMod = {
-        id: String(Date.now()),
+        id: crypto.randomUUID(),
         game: document.getElementById('modGame').value,
         title: document.getElementById('modTitle').value.trim(),
         description: document.getElementById('modDesc').value.trim(),
         category: document.getElementById('modCategory').value,
         version: document.getElementById('modVersion').value.trim() || '1.0.0',
-        author: 'Вы',
+        author: 'Гость',
         fileName: file.name,
-        fileSize: file.size,
-        images: [...selectedImages]
+        fileSize: file.size
     };
 
-    const savedMods = loadMods();
-    savedMods.push(newMod);
-    if (!saveMods(savedMods)) {
-        alert('Не удалось сохранить мод: в браузере закончилось место. Попробуй прикрепить меньше фото.');
+    try {
+        const saved = await createMod(newMod, selectedImages);
+        modsCache.set(saved.id, saved);
+
+        // Показываем свой мод: сбрасываем фильтр по игре и добавляем карточку в начало
+        if (gameFilter) gameFilter.value = '';
+        modsGrid?.insertAdjacentHTML('afterbegin', createModCard(saved));
+        applyGameFilter();
+
+        form.reset();
+        resetDropzone();
+        selectedImages = [];
+        renderImagePreviews();
+
+        closeModal(uploadModal);
+        (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
+    } catch (err) {
+        console.error('Ошибка публикации мода:', err);
+        alert('Не удалось опубликовать мод. Проверь подключение и попробуй ещё раз.');
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = submitText;
+        }
+    }
+});
+
+// Загрузка модов из базы при старте.
+// Список приходит «новые первыми», поэтому вставляем с конца: каждый следующий ставится в начало.
+async function renderSavedMods() {
+    if (!modsGrid) return;
+
+    if (!supabase) {
+        showModsNotice('База данных не подключена: заполни js/config.js, чтобы моды сохранялись.');
         return;
     }
 
-    // Показываем свой мод: сбрасываем фильтр по игре и добавляем карточку в начало
-    if (gameFilter) gameFilter.value = '';
-    modsGrid?.insertAdjacentHTML('afterbegin', createModCard(newMod));
+    showModsNotice('Загружаем моды…');
+    try {
+        const mods = await fetchMods();
+        mods.forEach(mod => modsCache.set(mod.id, mod));
+        [...mods].reverse().forEach(mod => {
+            modsGrid.insertAdjacentHTML('afterbegin', createModCard(mod));
+        });
+        showModsNotice('');
+    } catch (err) {
+        console.error('Ошибка загрузки модов:', err);
+        showModsNotice('Не удалось загрузить моды. Обнови страницу или попробуй позже.');
+    }
     applyGameFilter();
-
-    // Сброс формы
-    e.target.reset();
-    resetDropzone();
-    selectedImages = [];
-    renderImagePreviews();
-
-    closeModal(uploadModal);
-    (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
-});
-
-// Сохранённые моды при старте: идём в порядке сохранения, каждый новый ставится в начало
-function renderSavedMods() {
-    if (!modsGrid) return;
-    loadMods().forEach(mod => {
-        modsGrid.insertAdjacentHTML('afterbegin', createModCard(mod));
-    });
 }
 
 // ==========================================
@@ -711,7 +793,7 @@ modsGrid?.addEventListener('click', (e) => {
     if (!card) return;
 
     const modId = card.dataset.id;
-    const saved = modId ? loadMods().find(m => String(m.id) === modId) : null;
+    const saved = modId ? modsCache.get(modId) : null;
 
     let modData;
     if (saved) {
@@ -781,6 +863,6 @@ document.querySelectorAll('.detail-tabs a').forEach(tab => {
 
 populateGameSelects();
 renderGamesPage();
-renderSavedMods();
 applyGameFilter();
+renderSavedMods();
 route(true);

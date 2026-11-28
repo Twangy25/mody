@@ -100,8 +100,9 @@
     padding: 48px 0;
 }
 
-
-.mods-empty {
+/* Пустой каталог (после фильтра по игре) */
+.mods-empty,
+.mods-notice {
     grid-column: 1 / -1;
     text-align: center;
     color: var(--text-muted);
