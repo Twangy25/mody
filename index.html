@@ -395,7 +395,7 @@
                         <input type="file" id="modFileInput" required accept=".zip,.rar,.7z">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="dropzone-icon"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
                         <span class="dropzone-title">Перетащи архив или выбери файл</span>
-                        <span class="dropzone-hint" id="fileNameDisplay">ZIP, RAR или 7Z – до 2 ГБ</span>
+                        <span class="dropzone-hint" id="fileNameDisplay">ZIP, RAR или 7Z – до 50 МБ</span>
                     </div>
                 </div>
 
@@ -468,11 +468,11 @@
                         <div class="table-row"><span>Размер архива</span><span>—</span></div>
                     </div>
 
-                    <button type="button" class="btn btn--primary w-100 detail-download-btn">
+                    <button type="button" class="btn btn--primary w-100 detail-download-btn js-download">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:8px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
                         Скачать мод
                     </button>
-                    <p class="download-hint">Файл проверен: Безопасно</p>
+                    <p class="download-hint">Файл загружен пользователем и не проверялся антивирусом</p>
                 </div>
             </div>
 
@@ -544,8 +544,8 @@
                     <div class="tab-placeholder">
                         <h2>Файлы и версии</h2>
                         <div class="file-item">
-                            <span>Основной файл (v1.0.0)</span>
-                            <button class="btn btn--primary">Скачать</button>
+                            <span id="fileItemLabel">Основной файл (v1.0.0)</span>
+                            <button type="button" class="btn btn--primary js-download">Скачать</button>
                         </div>
                     </div>
                 </div>

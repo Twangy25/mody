@@ -7,6 +7,7 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 // База данных (Supabase). Ключи лежат в js/config.js
 const IMAGES_BUCKET = 'mod-images';
+const FILES_BUCKET = 'mod-files';
 const IMAGES_URL_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/${IMAGES_BUCKET}/`;
 const dbReady = SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('YOUR')
              && !!SUPABASE_KEY && !SUPABASE_KEY.includes('YOUR');
@@ -14,9 +15,14 @@ const supabase = dbReady ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 const HOME_TITLE = 'MODY — Платформа модов';
 
 // Архив мода
-const DROPZONE_DEFAULT_HINT = 'ZIP, RAR или 7Z – до 2 ГБ';
-const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 ГБ
+const DROPZONE_DEFAULT_HINT = 'ZIP, RAR или 7Z – до 50 МБ';
+const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 МБ — лимит файла в Supabase Storage на бесплатном тарифе
 const ALLOWED_EXT = ['.zip', '.rar', '.7z'];
+const FILE_MIME = {
+    '.zip': 'application/zip',
+    '.rar': 'application/vnd.rar',
+    '.7z': 'application/x-7z-compressed'
+};
 
 // Фото мода
 const MAX_IMAGES = 5;
@@ -92,6 +98,7 @@ function rowToMod(row) {
         author: row.author,
         fileName: row.file_name,
         fileSize: row.file_size || 0,
+        filePath: row.file_path || '',
         images: Array.isArray(row.images) ? row.images : [],
         createdAt: row.created_at
     };
@@ -108,7 +115,17 @@ async function fetchMods() {
 }
 
 // Сначала загружаем фото в Storage, затем сохраняем запись о моде в таблицу
-async function createMod(mod, imageDataUrls) {
+async function createMod(mod, imageDataUrls, file) {
+    // 1. Архив мода → бакет mod-files (в имени файла только латиница, оригинальное имя хранится в таблице)
+    const lowerName = file.name.toLowerCase();
+    const ext = ALLOWED_EXT.find(e => lowerName.endsWith(e)) || '.zip';
+    const filePath = `${mod.id}/mod${ext}`;
+    const { error: fileError } = await supabase.storage
+        .from(FILES_BUCKET)
+        .upload(filePath, file, { contentType: FILE_MIME[ext], cacheControl: '3600', upsert: false });
+    if (fileError) throw fileError;
+
+    // 2. Фото → бакет mod-images
     const paths = [];
     for (let i = 0; i < imageDataUrls.length; i++) {
         const blob = await (await fetch(imageDataUrls[i])).blob();
@@ -132,11 +149,12 @@ async function createMod(mod, imageDataUrls) {
         author: mod.author,
         file_name: mod.fileName,
         file_size: mod.fileSize,
+        file_path: filePath,
         images
     });
     if (error) throw error;
 
-    return { ...mod, images, createdAt: new Date().toISOString() };
+    return { ...mod, filePath, images, createdAt: new Date().toISOString() };
 }
 
 // Принимаем только картинки из нашего бакета (защита от подставных ссылок в базе)
@@ -160,6 +178,11 @@ function showModsNotice(text) {
         modsGrid.prepend(notice);
     }
     notice.textContent = text;
+}
+
+function formatFileSize(bytes) {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
 }
 
 function setTextById(id, text) {
@@ -439,13 +462,12 @@ function handleFileSelected(file) {
     }
 
     if (file.size > MAX_FILE_SIZE) {
-        alert('Файл слишком большой! Максимум 2 ГБ.');
+        alert('Файл слишком большой! Максимум 50 МБ.');
         resetDropzone();
         return false;
     }
 
-    const sizeInMB = (file.size / (1024 * 1024)).toFixed(1);
-    fileNameDisplay.textContent = `${file.name} (${sizeInMB} МБ)`;
+    fileNameDisplay.textContent = `${file.name} (${formatFileSize(file.size)})`;
     fileNameDisplay.style.color = 'var(--accent)';
 
     const icon = dropzone.querySelector('.dropzone-icon');
@@ -625,7 +647,7 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
     const submitText = submitBtn?.textContent;
     if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Публикуем…';
+        submitBtn.textContent = 'Загружаем файл…';
     }
 
     const newMod = {
@@ -641,7 +663,7 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
     };
 
     try {
-        const saved = await createMod(newMod, selectedImages);
+        const saved = await createMod(newMod, selectedImages, file);
         modsCache.set(saved.id, saved);
 
         // Показываем свой мод: сбрасываем фильтр по игре и добавляем карточку в начало
@@ -746,6 +768,7 @@ document.querySelector('.detail-gallery__thumbs')?.addEventListener('click', (e)
 });
 
 function fillDetailModal(modData) {
+    currentMod = modData;
     document.getElementById('detailTitle').textContent = modData.title;
     document.getElementById('detailBreadcrumbTitle').textContent = modData.title;
     document.getElementById('detailDesc').textContent = modData.description;
@@ -768,9 +791,13 @@ function fillDetailModal(modData) {
     const rows = document.querySelectorAll('.detail-table .table-row');
     const sizeCell = rows[2]?.querySelector('span:last-child');
     if (sizeCell) {
-        sizeCell.textContent = modData.fileSize
-            ? `${(modData.fileSize / (1024 * 1024)).toFixed(1)} МБ`
-            : '—';
+        sizeCell.textContent = modData.fileSize ? formatFileSize(modData.fileSize) : '—';
+    }
+
+    const fileLabel = document.getElementById('fileItemLabel');
+    if (fileLabel) {
+        fileLabel.textContent = `Основной файл (v${modData.version})` +
+            (modData.fileSize ? ` · ${formatFileSize(modData.fileSize)}` : '');
     }
 
     setGallery(modData.images, gameGradient(modData.game));
@@ -805,6 +832,8 @@ modsGrid?.addEventListener('click', (e) => {
             author: saved.author || 'Автор',
             version: saved.version || '1.0.0',
             fileSize: saved.fileSize || 0,
+            fileName: saved.fileName || '',
+            filePath: saved.filePath || '',
             images: safeImages(saved),
             downloads: '0',
             rating: '★ 0.0'
@@ -820,6 +849,8 @@ modsGrid?.addEventListener('click', (e) => {
             author: card.querySelector('.author')?.textContent || 'Автор',
             version: '1.0.0',
             fileSize: 0,
+            fileName: '',
+            filePath: '',
             images: [],
             downloads: stats[0]?.textContent.replace('↓', '').trim() || '0',
             rating: stats[1]?.textContent.trim() || '★ 0.0'
@@ -832,6 +863,33 @@ modsGrid?.addEventListener('click', (e) => {
     if (box) box.scrollTop = 0;
     openModal(modDetailModal);
 });
+
+// ==========================================
+// СКАЧИВАНИЕ МОДА
+// ==========================================
+
+let currentMod = null; // мод, открытый сейчас в детальном окне
+
+function downloadMod() {
+    if (!currentMod?.filePath || !supabase) {
+        alert('Для этого мода файл недоступен: это демо-карточка или архив не был загружен.');
+        return;
+    }
+
+    // ?download=имя заставляет сервер отдать файл как вложение с нормальным именем
+    const { data } = supabase.storage
+        .from(FILES_BUCKET)
+        .getPublicUrl(currentMod.filePath, { download: currentMod.fileName || true });
+
+    const link = document.createElement('a');
+    link.href = data.publicUrl;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+}
+
+document.querySelectorAll('.js-download').forEach(btn => btn.addEventListener('click', downloadMod));
 
 // ==========================================
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
