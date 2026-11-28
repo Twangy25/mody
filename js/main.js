@@ -1,0 +1,786 @@
+// ==========================================
+// MODY — основная логика 
+// ==========================================
+
+const STORAGE_KEY = 'mody_database';
+const HOME_TITLE = 'MODY — Платформа модов';
+
+// Архив мода
+const DROPZONE_DEFAULT_HINT = 'ZIP, RAR или 7Z – до 2 ГБ';
+const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 ГБ
+const ALLOWED_EXT = ['.zip', '.rar', '.7z'];
+
+// Фото мода
+const MAX_IMAGES = 5;
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10 МБ на исходный файл
+const IMAGE_MAX_SIDE = 1280;              // фото уменьшаются до 1280 px по большей стороне
+const IMAGE_QUALITY = 0.75;               // качество JPEG при сжатии
+const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const IMAGE_DEFAULT_HINT = `PNG, JPG или WEBP – до ${MAX_IMAGES} фото, первое станет обложкой`;
+const IMAGE_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+// ---------- Список игр (единый источник для слайдера, страницы «Все игры» и select'ов) ----------
+// Чтобы добавить игру — просто добавь строку сюда.
+const GAMES = [
+    { name: 'Cyberpunk 2077',              color: '#1e293b', gradient: 'linear-gradient(135deg, #0e3a47, #07151a)' },
+    { name: 'The Elder Scrolls V: Skyrim', color: '#064e3b', gradient: 'linear-gradient(135deg, #064e3b, #022c22)' },
+    { name: 'Minecraft',                   color: '#4c1d95', gradient: 'linear-gradient(135deg, #4c1d95, #2e1065)' },
+    { name: 'S.T.A.L.K.E.R. 2',            color: '#450a0a', gradient: 'linear-gradient(135deg, #450a0a, #1a0505)' },
+    { name: "Baldur's Gate 3",             color: '#854d0e', gradient: 'linear-gradient(135deg, #854d0e, #422006)' },
+    { name: 'The Witcher 3',               color: '#1e3a8a', gradient: 'linear-gradient(135deg, #1e3a8a, #172554)' },
+    { name: 'Rimworld',                    color: '#9a3412', gradient: 'linear-gradient(135deg, #9a3412, #431407)' },
+    { name: 'HOI 4',                       color: '#3f3f46', gradient: 'linear-gradient(135deg, #3f3f46, #18181b)' },
+    { name: 'Factorio',                    color: '#a16207', gradient: 'linear-gradient(135deg, #a16207, #422006)' },
+    { name: 'The Sims 4',                  color: '#0e7490', gradient: 'linear-gradient(135deg, #0e7490, #083344)' },
+    { name: 'Fallout 4',                   color: '#4d7c0f', gradient: 'linear-gradient(135deg, #4d7c0f, #1a2e05)' },
+    { name: 'Starfield',                   color: '#0369a1', gradient: 'linear-gradient(135deg, #0369a1, #082f49)' },
+    { name: 'Stardew Valley',              color: '#15803d', gradient: 'linear-gradient(135deg, #15803d, #052e16)' },
+    { name: 'Terraria',                    color: '#be123c', gradient: 'linear-gradient(135deg, #be123c, #4c0519)' },
+    { name: 'Kerbal Space Program',        color: '#0f766e', gradient: 'linear-gradient(135deg, #0f766e, #042f2e)' },
+    { name: 'Cities: Skylines',            color: '#1d4ed8', gradient: 'linear-gradient(135deg, #1d4ed8, #1e1b4b)' },
+    { name: 'Euro Truck Simulator 2',      color: '#b45309', gradient: 'linear-gradient(135deg, #b45309, #451a03)' },
+    { name: 'Grand Theft Auto V',          color: '#c026d3', gradient: 'linear-gradient(135deg, #c026d3, #4a044e)' },
+    { name: 'Mount & Blade II: Bannerlord', color: '#78350f', gradient: 'linear-gradient(135deg, #78350f, #292524)' },
+    { name: 'Dark Souls III',              color: '#44403c', gradient: 'linear-gradient(135deg, #44403c, #0c0a09)' },
+    { name: 'Elden Ring',                  color: '#92400e', gradient: 'linear-gradient(135deg, #92400e, #1c1917)' },
+    { name: 'Valheim',                     color: '#0891b2', gradient: 'linear-gradient(135deg, #0891b2, #164e63)' },
+    { name: 'Project Zomboid',             color: '#7f1d1d', gradient: 'linear-gradient(135deg, #7f1d1d, #2a0a0a)' },
+    { name: 'Satisfactory',                color: '#f59e0b', gradient: 'linear-gradient(135deg, #f59e0b, #451a03)' }
+];
+const DEFAULT_GRADIENT = 'linear-gradient(135deg, #1e293b, #0f172a)';
+
+function gameGradient(name) {
+    return GAMES.find(g => g.name === name)?.gradient || DEFAULT_GRADIENT;
+}
+
+// ---------- Элементы ----------
+const authModal = document.getElementById('authModal');
+const uploadModal = document.getElementById('uploadModal');
+const modDetailModal = document.getElementById('modDetailModal');
+const authBtn = document.getElementById('authBtn');
+const uploadBtn = document.getElementById('uploadBtn');
+
+const homeView = document.getElementById('homeView');
+const gamesView = document.getElementById('gamesView');
+const gamesGrid = document.getElementById('gamesGrid');
+const gamesEmpty = document.getElementById('gamesEmpty');
+const gamesSearch = document.getElementById('gamesSearch');
+const gamesSlider = document.querySelector('.games-slider');
+
+const modsGrid = document.querySelector('.mods-grid');
+const gameFilter = document.querySelector('.sidebar .select-custom');
+
+const registerView = document.getElementById('registerView');
+const loginView = document.getElementById('loginView');
+
+// ---------- Утилиты ----------
+
+// Защита от XSS: всё, что вводит пользователь, экранируем перед вставкой в innerHTML
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Безопасная работа с localStorage
+function loadMods() {
+    try {
+        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return Array.isArray(data) ? data : [];
+    } catch {
+        return [];
+    }
+}
+
+// Возвращает true, если сохранение удалось (false — например, закончилось место)
+function saveMods(mods) {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mods));
+        return true;
+    } catch (err) {
+        console.error('Не удалось сохранить моды:', err);
+        return false;
+    }
+}
+
+// Только наши собственные dataURL с картинками (защита от подмены данных в localStorage)
+function safeImages(mod) {
+    if (!Array.isArray(mod?.images)) return [];
+    return mod.images
+        .filter(src => typeof src === 'string' && IMAGE_RE.test(src))
+        .slice(0, MAX_IMAGES);
+}
+
+function setTextById(id, text) {
+    document.querySelectorAll(`[id="${id}"]`).forEach(el => {
+        el.textContent = text;
+    });
+}
+
+// Общая логика drag-and-drop для зон загрузки
+function bindDropzone(zone, onDrop) {
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+        zone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
+    });
+    ['dragenter', 'dragover'].forEach(eventName => {
+        zone.addEventListener(eventName, () => zone.classList.add('is-dragover'));
+    });
+    ['dragleave', 'drop'].forEach(eventName => {
+        zone.addEventListener(eventName, () => zone.classList.remove('is-dragover'));
+    });
+    zone.addEventListener('drop', (e) => {
+        if (e.dataTransfer.files.length > 0) onDrop(e.dataTransfer.files);
+    });
+}
+
+// Ссылки-заглушки href="#" ничего не делают (иначе они бы сбрасывали страницу «Все игры»)
+document.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href="#"]');
+    if (link) e.preventDefault();
+});
+
+// ---------- Модальные окна ----------
+
+function openModal(modal) {
+    if (!modal) return;
+    modal.classList.add('is-open');
+    modal.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+}
+
+function closeModal(modal) {
+    if (!modal) return;
+    modal.classList.remove('is-open');
+    modal.setAttribute('aria-hidden', 'true');
+
+    // Окно входа/регистрации всегда возвращаем в состояние «Регистрация»
+    if (modal === authModal) showRegisterView();
+
+    if (!document.querySelector('.modal.is-open')) {
+        document.body.classList.remove('modal-open');
+    }
+}
+
+authBtn?.addEventListener('click', () => openModal(authModal));
+uploadBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    openModal(uploadModal);
+});
+
+// Закрытие по крестику, оверлею и кнопке «Отмена»
+document.querySelectorAll('[data-close]').forEach(el => {
+    el.addEventListener('click', () => closeModal(el.closest('.modal')));
+});
+
+// Закрытие по Esc (закрывается самое верхнее из открытых окон)
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const opened = document.querySelectorAll('.modal.is-open');
+    if (opened.length) closeModal(opened[opened.length - 1]);
+});
+
+// ---------- Вход / Регистрация ----------
+
+function showRegisterView() {
+    loginView?.classList.add('hidden');
+    registerView?.classList.remove('hidden');
+}
+
+function showLoginView() {
+    registerView?.classList.add('hidden');
+    loginView?.classList.remove('hidden');
+}
+
+document.getElementById('showLogin')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    showLoginView();
+});
+
+document.getElementById('showRegister')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    showRegisterView();
+});
+
+document.querySelectorAll('.toggle-password').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const input = btn.previousElementSibling;
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.style.color = show ? 'var(--accent)' : 'var(--text-muted)';
+    });
+});
+
+// Регистрация (заглушка + проверка пароля: 8+ символов, буквы и цифры)
+document.getElementById('registerForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+
+    const password = e.target.querySelector('.password-wrapper input')?.value || '';
+    const valid = password.length >= 8 && /[A-Za-zА-Яа-я]/.test(password) && /\d/.test(password);
+    if (!valid) {
+        alert('Пароль должен быть не короче 8 символов и содержать буквы и цифры.');
+        return;
+    }
+
+    alert('Профиль создан! (Демо)');
+    e.target.reset();
+    closeModal(authModal);
+});
+
+document.getElementById('loginForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    alert('Успешный вход! (Демо)');
+    e.target.reset();
+    closeModal(authModal);
+});
+
+// ---------- Скачивание лаунчера ----------
+
+const downloadBtn = document.getElementById('downloadLauncher');
+downloadBtn?.addEventListener('click', () => {
+    const originalText = downloadBtn.textContent;
+    downloadBtn.textContent = 'Загрузка...';
+    downloadBtn.style.opacity = '0.7';
+    downloadBtn.style.pointerEvents = 'none';
+
+    setTimeout(() => {
+        const link = document.createElement('a');
+        link.href = 'data:text/plain;charset=utf-8,Это тестовый файл лаунчера MODY.';
+        link.download = 'ModHubLauncher.exe';
+        link.click();
+
+        downloadBtn.textContent = originalText;
+        downloadBtn.style.opacity = '1';
+        downloadBtn.style.pointerEvents = 'auto';
+    }, 1000);
+});
+
+// ==========================================
+// ИГРЫ: СЛАЙДЕР, СТРАНИЦА «ВСЕ ИГРЫ», SELECT'Ы
+// ==========================================
+
+function gameCardHtml(game) {
+    const name = escapeHtml(game.name);
+    return `<a href="#catalog" class="game-card" data-game="${name}">` +
+           `<div class="game-card__img" style="background: ${game.color};"></div>` +
+           `<span>${name}</span></a>`;
+}
+
+function renderGamesPage(query = '') {
+    if (!gamesGrid) return;
+    const q = query.trim().toLowerCase();
+    const list = GAMES.filter(g => g.name.toLowerCase().includes(q));
+    gamesGrid.innerHTML = list.map(gameCardHtml).join('');
+    gamesEmpty?.classList.toggle('hidden', list.length > 0);
+}
+
+function populateGameSelects() {
+    const options = GAMES.map(g => `<option value="${escapeHtml(g.name)}">${escapeHtml(g.name)}</option>`).join('');
+
+    if (gamesSlider) gamesSlider.innerHTML = GAMES.map(gameCardHtml).join('');
+    if (gameFilter) gameFilter.innerHTML = '<option value="">Все игры</option>' + options;
+
+    const modGame = document.getElementById('modGame');
+    if (modGame) modGame.innerHTML = '<option value="" disabled selected>Выбери игру</option>' + options;
+}
+
+gamesSearch?.addEventListener('input', () => renderGamesPage(gamesSearch.value));
+
+// Клик по карточке игры (в слайдере или на странице «Все игры») → каталог, отфильтрованный по игре
+document.addEventListener('click', (e) => {
+    const card = e.target.closest('.game-card[data-game]');
+    if (!card) return;
+    e.preventDefault();
+    openGameInCatalog(card.dataset.game);
+});
+
+function openGameInCatalog(name) {
+    if (gameFilter) gameFilter.value = name;
+    applyGameFilter();
+    if (location.hash === '#catalog') route();
+    else location.hash = '#catalog';
+}
+
+// ---------- Фильтр каталога по игре ----------
+
+function applyGameFilter() {
+    if (!modsGrid) return;
+    const game = gameFilter?.value || '';
+    let visible = 0;
+
+    modsGrid.querySelectorAll('.mod-card').forEach(card => {
+        const match = !game || card.querySelector('.game')?.textContent.trim() === game;
+        card.classList.toggle('hidden', !match);
+        if (match) visible++;
+    });
+
+    let empty = modsGrid.querySelector('.mods-empty');
+    if (visible === 0) {
+        if (!empty) {
+            empty = document.createElement('div');
+            empty.className = 'mods-empty';
+            modsGrid.appendChild(empty);
+        }
+        empty.textContent = game
+            ? `Для «${game}» пока нет модов. Стань первым — загрузи свой!`
+            : 'Модов пока нет.';
+    } else {
+        empty?.remove();
+    }
+}
+
+gameFilter?.addEventListener('change', applyGameFilter);
+
+document.querySelector('.btn-reset')?.addEventListener('click', () => {
+    if (gameFilter) gameFilter.value = '';
+    applyGameFilter();
+});
+
+// ---------- «Страницы» (hash-роутинг: #games, #catalog, #home) ----------
+
+function route(isInitial = false) {
+    const hash = location.hash;
+    const showGames = hash === '#games';
+
+    homeView?.classList.toggle('hidden', showGames);
+    gamesView?.classList.toggle('hidden', !showGames);
+    document.title = showGames ? 'Все игры — MODY' : HOME_TITLE;
+
+    if (showGames) {
+        window.scrollTo({ top: 0 });
+    } else if (hash === '#catalog') {
+        document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (!isInitial) {
+        window.scrollTo({ top: 0 });
+    }
+}
+
+window.addEventListener('hashchange', () => route());
+
+// ==========================================
+// АРХИВ МОДА (drag and drop)
+// ==========================================
+
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('modFileInput');
+const fileNameDisplay = document.getElementById('fileNameDisplay');
+
+function resetDropzone() {
+    if (fileInput) fileInput.value = '';
+    if (fileNameDisplay) {
+        fileNameDisplay.textContent = DROPZONE_DEFAULT_HINT;
+        fileNameDisplay.style.color = '';
+    }
+    const icon = dropzone?.querySelector('.dropzone-icon');
+    if (icon) icon.style.display = '';
+}
+
+// Возвращает true, если файл подходит
+function handleFileSelected(file) {
+    const name = file.name.toLowerCase();
+    if (!ALLOWED_EXT.some(ext => name.endsWith(ext))) {
+        alert('Допустимы только архивы ZIP, RAR или 7Z.');
+        resetDropzone();
+        return false;
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+        alert('Файл слишком большой! Максимум 2 ГБ.');
+        resetDropzone();
+        return false;
+    }
+
+    const sizeInMB = (file.size / (1024 * 1024)).toFixed(1);
+    fileNameDisplay.textContent = `${file.name} (${sizeInMB} МБ)`;
+    fileNameDisplay.style.color = 'var(--accent)';
+
+    const icon = dropzone.querySelector('.dropzone-icon');
+    if (icon) icon.style.display = 'none';
+    return true;
+}
+
+if (dropzone && fileInput && fileNameDisplay) {
+    bindDropzone(dropzone, (files) => {
+        fileInput.files = files;
+        handleFileSelected(files[0]);
+    });
+
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files.length > 0) handleFileSelected(fileInput.files[0]);
+    });
+}
+
+// ==========================================
+// ФОТО МОДА
+// ==========================================
+
+const imageDropzone = document.getElementById('imageDropzone');
+const imageInput = document.getElementById('modImagesInput');
+const imagePreviews = document.getElementById('imagePreviews');
+const imageHint = document.getElementById('imageHint');
+
+let selectedImages = []; // dataURL уже сжатых фото; первое — обложка
+
+// Уменьшаем фото и переводим в JPEG, чтобы они поместились в localStorage
+function compressImage(file) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+
+        img.onload = () => {
+            const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#0b1c24'; // фон под прозрачные PNG
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+
+            URL.revokeObjectURL(url);
+            resolve(canvas.toDataURL('image/jpeg', IMAGE_QUALITY));
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Не удалось прочитать изображение'));
+        };
+        img.src = url;
+    });
+}
+
+function renderImagePreviews() {
+    if (!imagePreviews) return;
+
+    imagePreviews.innerHTML = selectedImages.map((src, i) => `
+        <div class="image-preview${i === 0 ? ' is-cover' : ''}" style="background-image: url('${src}');">
+            ${i === 0 ? '<span class="image-preview__badge">Обложка</span>' : ''}
+            <button type="button" class="image-preview__remove" data-index="${i}" aria-label="Удалить фото">×</button>
+        </div>
+    `).join('');
+
+    if (imageHint) {
+        imageHint.textContent = selectedImages.length
+            ? `Прикреплено: ${selectedImages.length} из ${MAX_IMAGES}. Первое фото — обложка.`
+            : IMAGE_DEFAULT_HINT;
+    }
+}
+
+async function addImages(fileList) {
+    const files = Array.from(fileList); // копия: input.value ниже очистит исходный список
+    if (imageInput) imageInput.value = '';
+
+    const free = MAX_IMAGES - selectedImages.length;
+    if (free <= 0) {
+        alert(`Можно прикрепить не больше ${MAX_IMAGES} фото.`);
+        return;
+    }
+    if (files.length > free) {
+        alert(`Добавлены только первые ${free} из ${files.length} фото (максимум ${MAX_IMAGES}).`);
+    }
+
+    for (const file of files.slice(0, free)) {
+        if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+            alert(`«${file.name}»: допустимы только PNG, JPG и WEBP.`);
+            continue;
+        }
+        if (file.size > MAX_IMAGE_SIZE) {
+            alert(`«${file.name}» больше 10 МБ.`);
+            continue;
+        }
+        try {
+            selectedImages.push(await compressImage(file));
+        } catch {
+            alert(`Не удалось прочитать «${file.name}».`);
+        }
+    }
+    renderImagePreviews();
+}
+
+if (imageDropzone && imageInput) {
+    bindDropzone(imageDropzone, addImages);
+    imageInput.addEventListener('change', () => {
+        if (imageInput.files.length > 0) addImages(imageInput.files);
+    });
+}
+
+imagePreviews?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.image-preview__remove');
+    if (!btn) return;
+    selectedImages.splice(Number(btn.dataset.index), 1);
+    renderImagePreviews();
+});
+
+// ==========================================
+// КАРТОЧКИ МОДОВ И ЗАГРУЗКА
+// ==========================================
+
+function createModCard(mod) {
+    const gradient = gameGradient(mod.game);
+    const cover = safeImages(mod)[0];
+    const bg = cover ? `url('${cover}') center / cover no-repeat, ${gradient}` : gradient;
+
+    const game = escapeHtml(mod.game || 'Неизвестная игра');
+    const category = escapeHtml(mod.category || 'Разное');
+    const title = escapeHtml(mod.title || 'Без названия');
+    const desc = escapeHtml(mod.description || 'Описание отсутствует.');
+    const author = escapeHtml(mod.author || 'Вы');
+    const id = escapeHtml(mod.id);
+
+    return `
+        <article class="mod-card" data-id="${id}" style="cursor: pointer;">
+            <div class="mod-card__img" style="background: ${bg};">
+                <span class="badge badge--accent">НОВИНКА</span>
+                <button class="bookmark" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg></button>
+            </div>
+            <div class="mod-card__content">
+                <div class="mod-card__top">
+                    <span class="game">${game}</span>
+                    <span class="category">${category}</span>
+                </div>
+                <h3>${title}</h3>
+                <p>${desc}</p>
+                <div class="mod-card__footer">
+                    <span class="author">${author}</span>
+                    <div class="stats"><span>↓ 0</span><span>★ 0.0</span></div>
+                </div>
+            </div>
+        </article>
+    `;
+}
+
+document.getElementById('uploadForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+
+    const file = fileInput?.files[0];
+    if (!file) {
+        alert('Прикрепи архив мода.');
+        return;
+    }
+    if (!handleFileSelected(file)) return;
+
+    const newMod = {
+        id: String(Date.now()),
+        game: document.getElementById('modGame').value,
+        title: document.getElementById('modTitle').value.trim(),
+        description: document.getElementById('modDesc').value.trim(),
+        category: document.getElementById('modCategory').value,
+        version: document.getElementById('modVersion').value.trim() || '1.0.0',
+        author: 'Вы',
+        fileName: file.name,
+        fileSize: file.size,
+        images: [...selectedImages]
+    };
+
+    const savedMods = loadMods();
+    savedMods.push(newMod);
+    if (!saveMods(savedMods)) {
+        alert('Не удалось сохранить мод: в браузере закончилось место. Попробуй прикрепить меньше фото.');
+        return;
+    }
+
+    // Показываем свой мод: сбрасываем фильтр по игре и добавляем карточку в начало
+    if (gameFilter) gameFilter.value = '';
+    modsGrid?.insertAdjacentHTML('afterbegin', createModCard(newMod));
+    applyGameFilter();
+
+    // Сброс формы
+    e.target.reset();
+    resetDropzone();
+    selectedImages = [];
+    renderImagePreviews();
+
+    closeModal(uploadModal);
+    (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
+});
+
+// Сохранённые моды при старте: идём в порядке сохранения, каждый новый ставится в начало
+function renderSavedMods() {
+    if (!modsGrid) return;
+    loadMods().forEach(mod => {
+        modsGrid.insertAdjacentHTML('afterbegin', createModCard(mod));
+    });
+}
+
+// ==========================================
+// ДЕТАЛЬНАЯ СТРАНИЦА МОДА
+// ==========================================
+
+let currentGallery = [];
+
+function getInitials(name) {
+    const parts = String(name).trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) {
+        const word = parts[0];
+        const caps = word.match(/[A-ZА-Я]/g);
+        return (caps && caps.length >= 2 ? caps.slice(0, 2).join('') : word.slice(0, 2)).toUpperCase();
+    }
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function setMainImage(src) {
+    const main = document.querySelector('.detail-gallery__main');
+    if (main) main.style.background = `url('${src}') center / cover no-repeat`;
+}
+
+// Галерея: большое фото + превью. Без фото — градиент игры.
+function setGallery(images, gradient) {
+    const main = document.querySelector('.detail-gallery__main');
+    const thumbs = document.querySelector('.detail-gallery__thumbs');
+    if (!main || !thumbs) return;
+
+    currentGallery = images;
+
+    if (images.length) {
+        setMainImage(images[0]);
+        thumbs.innerHTML = images.map((src, i) =>
+            `<div class="thumb${i === 0 ? ' active' : ''}" data-index="${i}" style="background: url('${src}') center / cover no-repeat;"></div>`
+        ).join('');
+        thumbs.classList.toggle('hidden', images.length < 2);
+    } else {
+        main.style.background = gradient;
+        thumbs.innerHTML = '';
+        thumbs.classList.add('hidden');
+    }
+}
+
+document.querySelector('.detail-gallery__thumbs')?.addEventListener('click', (e) => {
+    const thumb = e.target.closest('.thumb');
+    if (!thumb) return;
+    const src = currentGallery[Number(thumb.dataset.index)];
+    if (!src) return;
+
+    setMainImage(src);
+    document.querySelectorAll('.detail-gallery__thumbs .thumb').forEach(t => t.classList.toggle('active', t === thumb));
+});
+
+function fillDetailModal(modData) {
+    document.getElementById('detailTitle').textContent = modData.title;
+    document.getElementById('detailBreadcrumbTitle').textContent = modData.title;
+    document.getElementById('detailDesc').textContent = modData.description;
+    document.getElementById('detailGame').textContent = modData.game;
+    document.getElementById('detailCategory').textContent = modData.category;
+    document.getElementById('detailAuthor').textContent = modData.author;
+    document.getElementById('detailVersion').textContent = modData.version;
+
+    setTextById('widgetGame', modData.game);
+    setTextById('widgetAuthor', modData.author);
+    document.querySelectorAll('.mod-version-text').forEach(el => { el.textContent = modData.version; });
+
+    const avatar = document.querySelector('.author-avatar');
+    if (avatar) avatar.textContent = getInitials(modData.author);
+
+    const statVals = document.querySelectorAll('.detail-stats .stat-val');
+    if (statVals[0]) statVals[0].textContent = modData.downloads;
+    if (statVals[1]) statVals[1].textContent = modData.rating;
+
+    const rows = document.querySelectorAll('.detail-table .table-row');
+    const sizeCell = rows[2]?.querySelector('span:last-child');
+    if (sizeCell) {
+        sizeCell.textContent = modData.fileSize
+            ? `${(modData.fileSize / (1024 * 1024)).toFixed(1)} МБ`
+            : '—';
+    }
+
+    setGallery(modData.images, gameGradient(modData.game));
+}
+
+// Делегирование: клик по любой карточке в сетке
+modsGrid?.addEventListener('click', (e) => {
+    // Закладка не должна открывать мод
+    const bookmark = e.target.closest('.bookmark');
+    if (bookmark) {
+        e.stopPropagation();
+        const active = bookmark.dataset.active === '1';
+        bookmark.dataset.active = active ? '' : '1';
+        bookmark.style.color = active ? '' : 'var(--accent)';
+        bookmark.querySelector('path')?.setAttribute('fill', active ? 'none' : 'currentColor');
+        return;
+    }
+
+    const card = e.target.closest('.mod-card');
+    if (!card) return;
+
+    const modId = card.dataset.id;
+    const saved = modId ? loadMods().find(m => String(m.id) === modId) : null;
+
+    let modData;
+    if (saved) {
+        modData = {
+            title: saved.title || 'Без названия',
+            description: saved.description || 'Описание отсутствует.',
+            game: saved.game || 'Игра',
+            category: saved.category || 'Категория',
+            author: saved.author || 'Автор',
+            version: saved.version || '1.0.0',
+            fileSize: saved.fileSize || 0,
+            images: safeImages(saved),
+            downloads: '0',
+            rating: '★ 0.0'
+        };
+    } else {
+        // Захардкоженная карточка — берём данные из её HTML
+        const stats = card.querySelectorAll('.stats span');
+        modData = {
+            title: card.querySelector('h3')?.textContent || 'Без названия',
+            description: card.querySelector('p')?.textContent || 'Описание отсутствует.',
+            game: card.querySelector('.game')?.textContent || 'Игра',
+            category: card.querySelector('.category')?.textContent || 'Категория',
+            author: card.querySelector('.author')?.textContent || 'Автор',
+            version: '1.0.0',
+            fileSize: 0,
+            images: [],
+            downloads: stats[0]?.textContent.replace('↓', '').trim() || '0',
+            rating: stats[1]?.textContent.trim() || '★ 0.0'
+        };
+    }
+
+    fillDetailModal(modData);
+    resetDetailTabs();
+    const box = modDetailModal?.querySelector('.modal__box--detail');
+    if (box) box.scrollTop = 0;
+    openModal(modDetailModal);
+});
+
+// ==========================================
+// ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
+// ==========================================
+
+function activateTab(tabName) {
+    document.querySelectorAll('.detail-tabs a').forEach(t => {
+        t.classList.toggle('active', t.dataset.tab === tabName);
+    });
+    document.querySelectorAll('.tab-pane').forEach(p => {
+        p.classList.toggle('active', p.id === `tab-${tabName}`);
+    });
+}
+
+function resetDetailTabs() {
+    activateTab('overview');
+}
+
+document.querySelectorAll('.detail-tabs a').forEach(tab => {
+    tab.addEventListener('click', (e) => {
+        e.preventDefault();
+        activateTab(tab.dataset.tab);
+    });
+});
+
+// ==========================================
+// ИНИЦИАЛИЗАЦИЯ
+// ==========================================
+
+populateGameSelects();
+renderGamesPage();
+renderSavedMods();
+applyGameFilter();
+route(true);

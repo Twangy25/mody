@@ -1,0 +1,127 @@
+/* ==========================================================================
+   СТРАНИЦА «ВСЕ ИГРЫ»
+   ========================================================================== */
+.games-page {
+    padding-top: 40px;
+    padding-bottom: 80px;
+}
+
+.games-page .breadcrumbs a {
+    color: var(--text-muted);
+    transition: color 0.2s;
+}
+.games-page .breadcrumbs a:hover {
+    color: var(--accent);
+}
+
+/* Заголовок + поиск */
+.games-page__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 16px 24px;
+    margin-bottom: 32px;
+}
+.games-page__header h1 {
+    font-size: 32px;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+.games-page__header p {
+    color: var(--text-muted);
+    font-size: 15px;
+}
+
+.games-search {
+    position: relative;
+    display: block;
+    width: 100%;
+    max-width: 320px;
+}
+.games-search svg {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+}
+.games-search input {
+    width: 100%;
+    background-color: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 14px 10px 40px;
+    color: var(--text-main);
+    font-size: 14px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.2s;
+}
+.games-search input::placeholder {
+    color: var(--text-disabled);
+}
+.games-search input:focus {
+    border-color: var(--accent);
+}
+
+/* Сетка игр: 5 колонок на широких экранах, дальше уменьшается */
+.games-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 24px;
+}
+
+/* Карточка игры — тот же вид, что и в слайдере, но тянется по ширине колонки */
+.games-grid .game-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: none;
+    text-align: center;
+}
+.games-grid .game-card__img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 10 / 13;
+}
+.games-grid .game-card span {
+    overflow-wrap: anywhere;
+}
+
+.games-empty {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 15px;
+    padding: 48px 0;
+}
+
+
+.mods-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 15px;
+    padding: 48px 16px;
+}
+
+/* --- Адаптив --- */
+@media (max-width: 1199px) {
+    .games-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+}
+
+@media (max-width: 899px) {
+    .games-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .games-page { padding-top: 28px; }
+}
+
+@media (max-width: 599px) {
+    .games-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .games-page__header h1 { font-size: 26px; }
+    .games-search { max-width: none; }
+    .games-grid .game-card { font-size: 13px; }
+}
