@@ -137,8 +137,8 @@ revoke insert on public.mods from anon;
 grant insert on public.mods to authenticated;
 
 
--- 3. ХРАНИЛИЩЕ: ФОТО МОДОВ ---------------------------------------------------------
--- Публичный бакет: только JPEG, до 5 МБ на файл (сайт сам сжимает фото в JPEG).
+-- 3. ХРАНИЛИЩЕ: ФОТО МОДОВ 
+-- Публичный бакет: только JPEG, до 5 МБ
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('mod-images', 'mod-images', true, 5242880, array['image/jpeg'])
 on conflict (id) do update
@@ -154,9 +154,9 @@ create policy "mod_images_insert_authenticated"
     with check (bucket_id = 'mod-images');
 
 
--- 4. ХРАНИЛИЩЕ: АРХИВЫ МОДОВ -------------------------------------------------------
--- Публичный бакет: только ZIP / RAR / 7Z, до 50 МБ на файл
--- (50 МБ — максимум для бесплатного тарифа Supabase).
+-- 4. ХРАНИЛИЩЕ: АРХИВЫ МОДОВ 
+-- Публичный бакет:ZIP/RAR/7Z, до 50 МБ
+
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
     'mod-files', 'mod-files', true, 52428800,
@@ -173,7 +173,7 @@ on conflict (id) do update
         file_size_limit = excluded.file_size_limit,
         allowed_mime_types = excluded.allowed_mime_types;
 
-drop policy if exists "mod_files_insert_public" on storage.objects;          -- старое правило (для всех)
+drop policy if exists "mod_files_insert_public" on storage.objects;          
 drop policy if exists "mod_files_insert_authenticated" on storage.objects;
 create policy "mod_files_insert_authenticated"
     on storage.objects for insert
