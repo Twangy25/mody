@@ -1,0 +1,70 @@
+/* ==========================================================================
+   АККАУНТЫ: кнопка профиля, меню пользователя, сообщения в формах
+   ========================================================================== */
+.header__actions {
+    position: relative;
+}
+
+/* После входа в кнопке профиля показываются инициалы */
+.profile-btn.is-logged-in {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.user-menu {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    z-index: 200;
+    min-width: 220px;
+    max-width: 280px;
+    padding: 16px;
+    background-color: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.user-menu__name {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-main);
+    overflow-wrap: anywhere;
+}
+.user-menu__email {
+    margin: 2px 0 14px;
+    font-size: 12px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+.user-menu__logout {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font-size: 13px;
+    transition: border-color 0.2s, color 0.2s;
+}
+.user-menu__logout:hover {
+    border-color: #ef4444;
+    color: #ef4444;
+}
+
+/* Сообщения под формами входа и регистрации */
+.form-message {
+    margin: 4px 0 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    background-color: rgba(239, 68, 68, 0.12);
+    color: #fca5a5;
+    font-size: 13px;
+    line-height: 1.4;
+}
+.form-message.is-info {
+    border-color: rgba(42, 191, 191, 0.35);
+    background-color: rgba(42, 191, 191, 0.1);
+    color: var(--text-main);
+}

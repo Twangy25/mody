@@ -146,7 +146,6 @@ async function createMod(mod, imageDataUrls, file) {
         description: mod.description,
         category: mod.category,
         version: mod.version,
-        author: mod.author,
         file_name: mod.fileName,
         file_size: mod.fileSize,
         file_path: filePath,
@@ -231,16 +230,24 @@ function closeModal(modal) {
     modal.setAttribute('aria-hidden', 'true');
 
     // Окно входа/регистрации всегда возвращаем в состояние «Регистрация»
-    if (modal === authModal) showRegisterView();
+    if (modal === authModal) {
+        showRegisterView();
+        clearAuthMessages();
+    }
 
     if (!document.querySelector('.modal.is-open')) {
         document.body.classList.remove('modal-open');
     }
 }
 
-authBtn?.addEventListener('click', () => openModal(authModal));
+// Кнопка профиля (вход / меню пользователя) обрабатывается в разделе «Аккаунты»
 uploadBtn?.addEventListener('click', (e) => {
     e.preventDefault();
+    // Загружать моды могут только вошедшие пользователи
+    if (supabase && !currentUser) {
+        requireLogin();
+        return;
+    }
     openModal(uploadModal);
 });
 
@@ -270,11 +277,13 @@ function showLoginView() {
 
 document.getElementById('showLogin')?.addEventListener('click', (e) => {
     e.preventDefault();
+    clearAuthMessages();
     showLoginView();
 });
 
 document.getElementById('showRegister')?.addEventListener('click', (e) => {
     e.preventDefault();
+    clearAuthMessages();
     showRegisterView();
 });
 
@@ -288,27 +297,243 @@ document.querySelectorAll('.toggle-password').forEach(btn => {
     });
 });
 
-// Регистрация (заглушка + проверка пароля: 8+ символов, буквы и цифры)
-document.getElementById('registerForm')?.addEventListener('submit', (e) => {
-    e.preventDefault();
+// ==========================================
+// АККАУНТЫ (Supabase Auth)
+// ==========================================
+// Пароли хранит и шифрует сам Supabase (таблица auth.users) — в нашем коде и в наших таблицах их нет.
+// Никнейм попадает в таблицу profiles (её заполняет триггер в базе).
 
-    const password = e.target.querySelector('.password-wrapper input')?.value || '';
-    const valid = password.length >= 8 && /[A-Za-zА-Яа-я]/.test(password) && /\d/.test(password);
-    if (!valid) {
-        alert('Пароль должен быть не короче 8 символов и содержать буквы и цифры.');
+const USERNAME_RE = /^[A-Za-zА-Яа-яЁё0-9_-]{3,20}$/;
+const authBtnOriginalHtml = authBtn ? authBtn.innerHTML : '';
+let currentUser = null;
+let userMenu = null;
+
+function currentUsername() {
+    if (!currentUser) return 'Гость';
+    return currentUser.user_metadata?.username || currentUser.email?.split('@')[0] || 'Пользователь';
+}
+
+// Сообщение под формой: ошибка (по умолчанию) или информация
+function setFormMessage(id, text, type = 'error') {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('hidden', !text);
+    el.classList.toggle('is-info', type === 'info');
+}
+
+function clearAuthMessages() {
+    setFormMessage('registerMessage', '');
+    setFormMessage('loginMessage', '');
+}
+
+function setButtonBusy(btn, busy, text) {
+    if (!btn) return;
+    if (busy) {
+        btn.dataset.label = btn.textContent;
+        btn.textContent = text;
+        btn.disabled = true;
+    } else {
+        btn.textContent = btn.dataset.label || btn.textContent;
+        btn.disabled = false;
+    }
+}
+
+function authErrorText(error) {
+    switch (error?.code) {
+        case 'user_already_exists':
+        case 'email_exists':
+            return 'Эта почта уже зарегистрирована. Попробуй войти.';
+        case 'weak_password':
+            return 'Пароль слишком слабый: нужно не менее 8 символов, буквы и цифры.';
+        case 'invalid_credentials':
+            return 'Неверная почта или пароль.';
+        case 'email_not_confirmed':
+            return 'Почта не подтверждена. Открой письмо от MODY и перейди по ссылке в нём.';
+        case 'over_email_send_rate_limit':
+        case 'over_request_rate_limit':
+            return 'Слишком много попыток. Подожди немного и попробуй снова.';
+        case 'email_address_invalid':
+            return 'Эта почта не подходит. Проверь адрес.';
+        case 'email_address_not_authorized':
+            return 'На этот адрес сейчас нельзя отправить письмо. Попробуй другую почту.';
+        case 'signup_disabled':
+            return 'Регистрация сейчас отключена.';
+        default:
+            console.error('Ошибка авторизации:', error);
+            return 'Не получилось. Попробуй ещё раз чуть позже.';
+    }
+}
+
+// Просим войти (например, перед загрузкой мода)
+function requireLogin(message = 'Войди в аккаунт, чтобы загружать моды.') {
+    showLoginView();
+    setFormMessage('loginMessage', message, 'info');
+    openModal(authModal);
+}
+
+// Кнопка профиля в шапке: после входа показывает инициалы и меню с кнопкой «Выйти»
+function buildUserMenu() {
+    userMenu = document.createElement('div');
+    userMenu.className = 'user-menu hidden';
+    userMenu.innerHTML = `
+        <div class="user-menu__name"></div>
+        <div class="user-menu__email"></div>
+        <button type="button" class="user-menu__logout">Выйти</button>
+    `;
+    authBtn.parentElement.appendChild(userMenu);
+    userMenu.querySelector('.user-menu__logout').addEventListener('click', logout);
+}
+
+function updateAuthUI() {
+    if (!authBtn) return;
+
+    if (currentUser) {
+        authBtn.textContent = getInitials(currentUsername());
+        authBtn.classList.add('is-logged-in');
+        authBtn.title = currentUsername();
+        if (!userMenu) buildUserMenu();
+        userMenu.querySelector('.user-menu__name').textContent = currentUsername();
+        userMenu.querySelector('.user-menu__email').textContent = currentUser.email || '';
+    } else {
+        authBtn.innerHTML = authBtnOriginalHtml;
+        authBtn.classList.remove('is-logged-in');
+        authBtn.removeAttribute('title');
+        userMenu?.classList.add('hidden');
+    }
+}
+
+authBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (currentUser) userMenu?.classList.toggle('hidden');
+    else openModal(authModal);
+});
+
+// Меню закрывается по клику вне него и по Esc
+document.addEventListener('click', (e) => {
+    if (userMenu && !userMenu.contains(e.target)) userMenu.classList.add('hidden');
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') userMenu?.classList.add('hidden');
+});
+
+async function logout() {
+    userMenu?.classList.add('hidden');
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) console.error('Ошибка выхода:', error);
+}
+
+function initAuth() {
+    updateAuthUI();
+    if (!supabase) return;
+    // Сработает при загрузке страницы (восстановление сессии), входе и выходе
+    supabase.auth.onAuthStateChange((_event, session) => {
+        currentUser = session?.user ?? null;
+        updateAuthUI();
+    });
+}
+
+// Регистрация
+document.getElementById('registerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setFormMessage('registerMessage', '');
+
+    if (!supabase) {
+        setFormMessage('registerMessage', 'База данных не подключена: заполни js/config.js.');
         return;
     }
 
-    alert('Профиль создан! (Демо)');
-    e.target.reset();
-    closeModal(authModal);
+    const username = document.getElementById('regUsername').value.trim();
+    const email = document.getElementById('regEmail').value.trim();
+    const password = document.getElementById('regPassword').value;
+
+    if (!USERNAME_RE.test(username)) {
+        setFormMessage('registerMessage', 'Никнейм: от 3 до 20 символов — буквы, цифры, «_» или «-».');
+        return;
+    }
+    const strong = password.length >= 8 && /[A-Za-zА-Яа-яЁё]/.test(password) && /\d/.test(password);
+    if (!strong) {
+        setFormMessage('registerMessage', 'Пароль должен быть не короче 8 символов и содержать буквы и цифры.');
+        return;
+    }
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Создаём профиль…');
+
+    try {
+        // Никнейм должен быть уникальным (без учёта регистра)
+        const { data: free, error: freeError } = await supabase.rpc('username_available', { name: username });
+        if (freeError) throw freeError;
+        if (!free) {
+            setFormMessage('registerMessage', 'Этот никнейм уже занят.');
+            return;
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+                data: { username },
+                emailRedirectTo: `${location.origin}${location.pathname}`
+            }
+        });
+
+        if (error) {
+            setFormMessage('registerMessage', authErrorText(error));
+            return;
+        }
+        // Если почта уже занята, Supabase при включённом подтверждении отвечает без ошибки, но без identities
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+            setFormMessage('registerMessage', 'Эта почта уже зарегистрирована. Попробуй войти.');
+            return;
+        }
+
+        e.target.reset();
+        if (data.session) {
+            closeModal(authModal); // подтверждение почты выключено — сразу вошли
+        } else {
+            showLoginView();
+            setFormMessage('loginMessage', `Мы отправили письмо на ${email}. Подтверди почту по ссылке в нём, затем войди.`, 'info');
+        }
+    } catch (err) {
+        console.error('Ошибка регистрации:', err);
+        setFormMessage('registerMessage', 'Не удалось создать профиль. Возможно, никнейм уже занят — попробуй другой.');
+    } finally {
+        setButtonBusy(submitBtn, false);
+    }
 });
 
-document.getElementById('loginForm')?.addEventListener('submit', (e) => {
+// Вход
+document.getElementById('loginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    alert('Успешный вход! (Демо)');
-    e.target.reset();
-    closeModal(authModal);
+    setFormMessage('loginMessage', '');
+
+    if (!supabase) {
+        setFormMessage('loginMessage', 'База данных не подключена: заполни js/config.js.');
+        return;
+    }
+
+    const email = document.getElementById('loginEmail').value.trim();
+    const password = document.getElementById('loginPassword').value;
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Входим…');
+
+    try {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) {
+            setFormMessage('loginMessage', authErrorText(error));
+            return;
+        }
+        e.target.reset();
+        closeModal(authModal);
+    } catch (err) {
+        console.error('Ошибка входа:', err);
+        setFormMessage('loginMessage', 'Не получилось войти. Попробуй ещё раз чуть позже.');
+    } finally {
+        setButtonBusy(submitBtn, false);
+    }
 });
 
 // ---------- Скачивание лаунчера ----------
@@ -634,6 +859,11 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
         alert('База данных не подключена: заполни js/config.js.');
         return;
     }
+    if (!currentUser) {
+        closeModal(uploadModal);
+        requireLogin('Сессия закончилась. Войди снова, чтобы опубликовать мод.');
+        return;
+    }
 
     const form = e.target;
     const file = fileInput?.files[0];
@@ -657,7 +887,7 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
         description: document.getElementById('modDesc').value.trim(),
         category: document.getElementById('modCategory').value,
         version: document.getElementById('modVersion').value.trim() || '1.0.0',
-        author: 'Гость',
+        author: currentUsername(),
         fileName: file.name,
         fileSize: file.size
     };
@@ -921,6 +1151,7 @@ document.querySelectorAll('.detail-tabs a').forEach(tab => {
 
 populateGameSelects();
 renderGamesPage();
+initAuth();
 applyGameFilter();
 renderSavedMods();
 route(true);
