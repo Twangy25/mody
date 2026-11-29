@@ -114,6 +114,12 @@ async function fetchMods() {
     return data.map(rowToMod);
 }
 
+function stepError(step, error) {
+    const err = new Error(`${step}: ${error.message || error}`);
+    err.cause = error;
+    return err;
+}
+
 // Сначала загружаем фото в Storage, затем сохраняем запись о моде в таблицу
 async function createMod(mod, imageDataUrls, file) {
     // 1. Архив мода → бакет mod-files (в имени файла только латиница, оригинальное имя хранится в таблице)
@@ -123,7 +129,7 @@ async function createMod(mod, imageDataUrls, file) {
     const { error: fileError } = await supabase.storage
         .from(FILES_BUCKET)
         .upload(filePath, file, { contentType: FILE_MIME[ext], cacheControl: '3600', upsert: false });
-    if (fileError) throw fileError;
+    if (fileError) throw stepError('загрузка архива', fileError);
 
     // 2. Фото → бакет mod-images
     const paths = [];
@@ -133,7 +139,7 @@ async function createMod(mod, imageDataUrls, file) {
         const { error } = await supabase.storage
             .from(IMAGES_BUCKET)
             .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
-        if (error) throw error;
+        if (error) throw stepError('загрузка фото', error);
         paths.push(path);
     }
 
@@ -151,7 +157,7 @@ async function createMod(mod, imageDataUrls, file) {
         file_path: filePath,
         images
     });
-    if (error) throw error;
+    if (error) throw stepError('сохранение записи в базу', error);
 
     return { ...mod, filePath, images, createdAt: new Date().toISOString() };
 }
@@ -910,7 +916,7 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
         (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
     } catch (err) {
         console.error('Ошибка публикации мода:', err);
-        alert('Не удалось опубликовать мод. Проверь подключение и попробуй ещё раз.');
+        alert(`Не удалось опубликовать мод.\n\nПричина — ${err.message || err}`);
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
