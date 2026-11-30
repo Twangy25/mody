@@ -11,6 +11,8 @@
     font-weight: 700;
     color: var(--accent);
     border-color: var(--accent);
+    overflow: hidden;
+    padding: 0;
 }
 
 .user-menu {
@@ -67,4 +69,192 @@
     border-color: rgba(42, 191, 191, 0.35);
     background-color: rgba(42, 191, 191, 0.1);
     color: var(--text-main);
-}   
+}
+
+
+/* ==========================================================================
+   НАСТРОЙКИ ПРОФИЛЯ
+   ========================================================================== */
+.profile-btn { overflow: hidden; }
+.profile-btn img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.user-menu__item {
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font-size: 13px;
+    text-align: center;
+    transition: border-color 0.2s, color 0.2s;
+}
+.user-menu__item:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.settings-title {
+    margin-bottom: 14px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-main);
+}
+.settings-section + .settings-section {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+}
+.settings-avatar-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 12px;
+}
+.settings-avatar {
+    flex: 0 0 72px;
+    width: 72px;
+    height: 72px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background-color: var(--bg-surface);
+    color: var(--accent);
+    font-size: 22px;
+    font-weight: 700;
+    overflow: hidden;
+}
+.settings-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.settings-avatar-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+}
+.settings-upload {
+    cursor: pointer;
+    padding: 8px 16px;
+    font-size: 13px;
+}
+.link-btn {
+    color: var(--text-muted);
+    font-size: 12px;
+    text-decoration: underline;
+    transition: color 0.2s;
+}
+.link-btn:hover { color: #ef4444; }
+.settings-section .form-message { margin-bottom: 12px; }
+.modal__form .form-group input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+
+/* Пункты меню пользователя */
+.user-menu__item {
+    display: block;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font-size: 13px;
+    text-align: left;
+    transition: border-color 0.2s, color 0.2s;
+}
+.user-menu__item:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+/* Аватарки */
+.avatar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: 50%;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-weight: 700;
+}
+.avatar--lg {
+    width: 72px;
+    height: 72px;
+    font-size: 22px;
+}
+.avatar-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Окно настроек */
+.settings-section {
+    padding: 20px 0;
+    border-top: 1px solid var(--border);
+}
+.settings-section:first-of-type {
+    border-top: none;
+    padding-top: 0;
+}
+.settings-section__title {
+    margin-bottom: 16px;
+    font-size: 16px;
+    font-weight: 600;
+}
+.settings-section .form-hint {
+    display: block;
+    margin-top: 10px;
+}
+
+.avatar-editor {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+.avatar-editor__body {
+    min-width: 0;
+}
+.avatar-editor__name {
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.avatar-editor__email {
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+.avatar-editor__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.avatar-editor__btn {
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+@media (max-width: 480px) {
+    .avatar-editor { align-items: flex-start; }
+    .avatar--lg { width: 60px; height: 60px; font-size: 18px; }
+}

@@ -8,6 +8,10 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 // База данных (Supabase). Ключи лежат в js/config.js
 const IMAGES_BUCKET = 'mod-images';
 const FILES_BUCKET = 'mod-files';
+const AVATARS_BUCKET = 'avatars';
+const AVATARS_URL_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/${AVATARS_BUCKET}/`;
+const AVATAR_SIZE = 256;                    // аватарка обрезается до квадрата 256×256
+const MAX_AVATAR_SOURCE = 10 * 1024 * 1024; // исходное фото — до 10 МБ
 const IMAGES_URL_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/${IMAGES_BUCKET}/`;
 const dbReady = SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('YOUR')
              && !!SUPABASE_KEY && !SUPABASE_KEY.includes('YOUR');
@@ -55,6 +59,7 @@ function gameGradient(name) {
 const authModal = document.getElementById('authModal');
 const uploadModal = document.getElementById('uploadModal');
 const modDetailModal = document.getElementById('modDetailModal');
+const settingsModal = document.getElementById('settingsModal');
 const authBtn = document.getElementById('authBtn');
 const uploadBtn = document.getElementById('uploadBtn');
 
@@ -240,6 +245,7 @@ function closeModal(modal) {
         showRegisterView();
         clearAuthMessages();
     }
+    if (modal === settingsModal) resetSettingsForms();
 
     if (!document.querySelector('.modal.is-open')) {
         document.body.classList.remove('modal-open');
@@ -312,11 +318,13 @@ document.querySelectorAll('.toggle-password').forEach(btn => {
 const USERNAME_RE = /^[A-Za-zА-Яа-яЁё0-9_-]{3,20}$/;
 const authBtnOriginalHtml = authBtn ? authBtn.innerHTML : '';
 let currentUser = null;
+let currentProfile = null;   // { id, username, avatar_url } из таблицы profiles
+let currentAvatarUrl = '';
 let userMenu = null;
 
 function currentUsername() {
     if (!currentUser) return 'Гость';
-    return currentUser.user_metadata?.username || currentUser.email?.split('@')[0] || 'Пользователь';
+    return currentProfile?.username || currentUser.user_metadata?.username || currentUser.email?.split('@')[0] || 'Пользователь';
 }
 
 // Сообщение под формой: ошибка (по умолчанию) или информация
@@ -363,6 +371,11 @@ function authErrorText(error) {
             return 'Эта почта не подходит. Проверь адрес.';
         case 'email_address_not_authorized':
             return 'На этот адрес сейчас нельзя отправить письмо. Попробуй другую почту.';
+        case 'same_password':
+            return 'Новый пароль совпадает со старым. Придумай другой.';
+        case 'reauthentication_needed':
+        case 'reauthentication_not_valid':
+            return 'Для смены пароля нужно войти заново. Выйди из аккаунта, войди снова и повтори.';
         case 'signup_disabled':
             return 'Регистрация сейчас отключена.';
         default:
@@ -385,17 +398,19 @@ function buildUserMenu() {
     userMenu.innerHTML = `
         <div class="user-menu__name"></div>
         <div class="user-menu__email"></div>
+        <button type="button" class="user-menu__item user-menu__settings">Настройки</button>
         <button type="button" class="user-menu__logout">Выйти</button>
     `;
     authBtn.parentElement.appendChild(userMenu);
     userMenu.querySelector('.user-menu__logout').addEventListener('click', logout);
+    userMenu.querySelector('.user-menu__settings').addEventListener('click', openSettings);
 }
 
 function updateAuthUI() {
     if (!authBtn) return;
 
     if (currentUser) {
-        authBtn.textContent = getInitials(currentUsername());
+        fillAvatar(authBtn, currentAvatarUrl, currentUsername());
         authBtn.classList.add('is-logged-in');
         authBtn.title = currentUsername();
         if (!userMenu) buildUserMenu();
@@ -436,7 +451,13 @@ function initAuth() {
     // Сработает при загрузке страницы (восстановление сессии), входе и выходе
     supabase.auth.onAuthStateChange((_event, session) => {
         currentUser = session?.user ?? null;
+        if (!currentUser) {
+            currentProfile = null;
+            currentAvatarUrl = '';
+        }
         updateAuthUI();
+        // Запросы к Supabase не делаем прямо внутри обработчика — откладываем
+        if (currentUser && currentProfile?.id !== currentUser.id) setTimeout(loadProfile, 0);
     });
 }
 
@@ -537,6 +558,248 @@ document.getElementById('loginForm')?.addEventListener('submit', async (e) => {
     } catch (err) {
         console.error('Ошибка входа:', err);
         setFormMessage('loginMessage', 'Не получилось войти. Попробуй ещё раз чуть позже.');
+    } finally {
+        setButtonBusy(submitBtn, false);
+    }
+});
+
+// ==========================================
+// НАСТРОЙКИ ПРОФИЛЯ (аватарка, смена пароля)
+// ==========================================
+
+function isSafeAvatarUrl(url) {
+    return typeof url === 'string' && url.startsWith(AVATARS_URL_PREFIX) && !/['"()\s<>]/.test(url);
+}
+
+// Аватарка (картинка) или инициалы, если фото нет
+function fillAvatar(el, url, username) {
+    if (!el) return;
+    el.replaceChildren();
+    if (isSafeAvatarUrl(url)) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.className = 'avatar-img';
+        el.appendChild(img);
+    } else {
+        el.textContent = getInitials(username);
+    }
+}
+
+async function loadProfile() {
+    if (!supabase || !currentUser) return;
+    const userId = currentUser.id;
+
+    const { data, error } = await supabase
+        .from('profiles')
+        .select('id, username, avatar_url')
+        .eq('id', userId)
+        .maybeSingle();
+
+    if (error || !data || currentUser?.id !== userId) {
+        if (error) console.error('Не удалось загрузить профиль:', error);
+        return;
+    }
+    currentProfile = data;
+    currentAvatarUrl = isSafeAvatarUrl(data.avatar_url) ? data.avatar_url : '';
+    updateAuthUI();
+    fillSettings();
+}
+
+function fillSettings() {
+    if (!currentUser) return;
+    fillAvatar(document.getElementById('settingsAvatar'), currentAvatarUrl, currentUsername());
+    const name = document.getElementById('settingsUsername');
+    const email = document.getElementById('settingsEmail');
+    if (name) name.textContent = currentUsername();
+    if (email) email.textContent = currentUser.email || '';
+    document.getElementById('avatarRemove')?.classList.toggle('hidden', !currentAvatarUrl);
+}
+
+function openSettings() {
+    userMenu?.classList.add('hidden');
+    if (!currentUser) return;
+    resetSettingsForms();
+    fillSettings();
+    openModal(settingsModal);
+}
+
+function resetSettingsForms() {
+    document.getElementById('passwordForm')?.reset();
+    document.querySelectorAll('#passwordForm .password-wrapper input').forEach(input => { input.type = 'password'; });
+    document.querySelectorAll('#passwordForm .toggle-password').forEach(btn => { btn.style.color = ''; });
+    setFormMessage('avatarMessage', '');
+    setFormMessage('passwordMessage', '');
+}
+
+// Обрезаем фото до квадрата по центру и сжимаем в JPEG 256×256
+function makeAvatarBlob(file) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+
+        img.onload = () => {
+            const side = Math.min(img.width, img.height);
+            const sx = (img.width - side) / 2;
+            const sy = (img.height - side) / 2;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = AVATAR_SIZE;
+            canvas.height = AVATAR_SIZE;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#0b1c24';
+            ctx.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE);
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, AVATAR_SIZE, AVATAR_SIZE);
+
+            URL.revokeObjectURL(url);
+            canvas.toBlob(
+                blob => (blob ? resolve(blob) : reject(new Error('Не удалось обработать фото'))),
+                'image/jpeg',
+                0.85
+            );
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Не удалось прочитать изображение'));
+        };
+        img.src = url;
+    });
+}
+
+function avatarPathFromUrl(url) {
+    return isSafeAvatarUrl(url) ? url.slice(AVATARS_URL_PREFIX.length) : '';
+}
+
+// Записываем ссылку в профиль. Бросает ошибку, если запись не обновилась.
+async function saveAvatarUrl(url) {
+    const { data, error } = await supabase
+        .from('profiles')
+        .update({ avatar_url: url })
+        .eq('id', currentUser.id)
+        .select('avatar_url');
+    if (error) throw error;
+    if (!data || data.length === 0) throw new Error('профиль не найден или нет прав на его изменение');
+}
+
+let avatarBusy = false;
+
+async function setAvatar(file) {
+    if (!supabase || !currentUser || avatarBusy) return;
+    setFormMessage('avatarMessage', '');
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        setFormMessage('avatarMessage', 'Подходят только PNG, JPG и WEBP.');
+        return;
+    }
+    if (file.size > MAX_AVATAR_SOURCE) {
+        setFormMessage('avatarMessage', 'Фото больше 10 МБ. Выбери поменьше.');
+        return;
+    }
+
+    avatarBusy = true;
+    setFormMessage('avatarMessage', 'Загружаем фото…', 'info');
+    try {
+        const blob = await makeAvatarBlob(file);
+        const path = `${currentUser.id}/${Date.now()}.jpg`; // каждое фото — новый файл, чтобы не мешал кеш браузера
+        const { error: uploadError } = await supabase.storage
+            .from(AVATARS_BUCKET)
+            .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+        if (uploadError) throw uploadError;
+
+        const url = supabase.storage.from(AVATARS_BUCKET).getPublicUrl(path).data.publicUrl;
+        await saveAvatarUrl(url);
+
+        const oldPath = avatarPathFromUrl(currentAvatarUrl);
+        currentAvatarUrl = url;
+        if (currentProfile) currentProfile.avatar_url = url;
+        updateAuthUI();
+        fillSettings();
+        setFormMessage('avatarMessage', 'Аватарка обновлена.', 'info');
+
+        // Старый файл удаляем, чтобы не копились (если не получится — не страшно)
+        if (oldPath) supabase.storage.from(AVATARS_BUCKET).remove([oldPath]).catch(() => {});
+    } catch (err) {
+        console.error('Ошибка загрузки аватарки:', err);
+        setFormMessage('avatarMessage', `Не удалось загрузить аватарку: ${err.message || err}`);
+    } finally {
+        avatarBusy = false;
+    }
+}
+
+async function removeAvatar() {
+    if (!supabase || !currentUser || avatarBusy || !currentAvatarUrl) return;
+    avatarBusy = true;
+    setFormMessage('avatarMessage', '');
+    try {
+        const oldPath = avatarPathFromUrl(currentAvatarUrl);
+        await saveAvatarUrl(null);
+        currentAvatarUrl = '';
+        if (currentProfile) currentProfile.avatar_url = null;
+        updateAuthUI();
+        fillSettings();
+        setFormMessage('avatarMessage', 'Аватарка удалена.', 'info');
+        if (oldPath) supabase.storage.from(AVATARS_BUCKET).remove([oldPath]).catch(() => {});
+    } catch (err) {
+        console.error('Ошибка удаления аватарки:', err);
+        setFormMessage('avatarMessage', `Не удалось удалить аватарку: ${err.message || err}`);
+    } finally {
+        avatarBusy = false;
+    }
+}
+
+document.getElementById('avatarInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = ''; // чтобы можно было выбрать тот же файл ещё раз
+    if (file) await setAvatar(file);
+});
+document.getElementById('avatarRemove')?.addEventListener('click', removeAvatar);
+
+// Смена пароля: сначала проверяем текущий пароль, потом ставим новый
+document.getElementById('passwordForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setFormMessage('passwordMessage', '');
+    if (!supabase || !currentUser) return;
+
+    const current = document.getElementById('currentPassword').value;
+    const next = document.getElementById('newPassword').value;
+    const repeat = document.getElementById('newPassword2').value;
+
+    const strong = next.length >= 8 && /[A-Za-zА-Яа-яЁё]/.test(next) && /\d/.test(next);
+    if (!strong) {
+        setFormMessage('passwordMessage', 'Новый пароль должен быть не короче 8 символов и содержать буквы и цифры.');
+        return;
+    }
+    if (next !== repeat) {
+        setFormMessage('passwordMessage', 'Новые пароли не совпадают.');
+        return;
+    }
+    if (next === current) {
+        setFormMessage('passwordMessage', 'Новый пароль совпадает с текущим. Придумай другой.');
+        return;
+    }
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Меняем пароль…');
+    try {
+        const { error: checkError } = await supabase.auth.signInWithPassword({ email: currentUser.email, password: current });
+        if (checkError) {
+            setFormMessage('passwordMessage', checkError.code === 'invalid_credentials'
+                ? 'Текущий пароль указан неверно.'
+                : authErrorText(checkError));
+            return;
+        }
+
+        const { error } = await supabase.auth.updateUser({ password: next });
+        if (error) {
+            setFormMessage('passwordMessage', authErrorText(error));
+            return;
+        }
+
+        e.target.reset();
+        setFormMessage('passwordMessage', 'Пароль изменён. В следующий раз входи с новым паролем.', 'info');
+    } catch (err) {
+        console.error('Ошибка смены пароля:', err);
+        setFormMessage('passwordMessage', 'Не получилось сменить пароль. Попробуй ещё раз чуть позже.');
     } finally {
         setButtonBusy(submitBtn, false);
     }
