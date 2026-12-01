@@ -872,7 +872,39 @@ function openGameInCatalog(name) {
     else location.hash = '#catalog';
 }
 
-// ---------- Фильтр каталога по игре ----------
+// ---------- Фильтр каталога (игра + поисковый запрос) ----------
+
+let searchQuery = '';       // запрос, по которому сейчас отфильтрован каталог
+let searchMode = 'text';    // 'text' — по словам, 'author' — точно по автору
+
+// Приводим текст к виду для сравнения: без регистра, «ё» = «е»
+function normalizeText(value) {
+    return String(value ?? '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+}
+
+function queryTokens(value) {
+    return normalizeText(value).split(' ').filter(Boolean);
+}
+
+// Данные карточки мода, взятые из её HTML
+function cardInfo(card) {
+    const text = (selector) => card.querySelector(selector)?.textContent.trim() || '';
+    return {
+        id: card.dataset.id || '',
+        title: text('h3'),
+        description: text('.mod-card__content p'),
+        game: text('.game'),
+        category: text('.category'),
+        author: text('.author')
+    };
+}
+
+function matchesSearch(info) {
+    if (!searchQuery) return true;
+    if (searchMode === 'author') return normalizeText(info.author) === normalizeText(searchQuery);
+    const hay = normalizeText([info.title, info.description, info.game, info.category, info.author].join(' '));
+    return queryTokens(searchQuery).every(token => hay.includes(token));
+}
 
 function applyGameFilter() {
     if (!modsGrid) return;
@@ -880,7 +912,8 @@ function applyGameFilter() {
     let visible = 0;
 
     modsGrid.querySelectorAll('.mod-card').forEach(card => {
-        const match = !game || card.querySelector('.game')?.textContent.trim() === game;
+        const info = cardInfo(card);
+        const match = (!game || info.game === game) && matchesSearch(info);
         card.classList.toggle('hidden', !match);
         if (match) visible++;
     });
@@ -892,18 +925,28 @@ function applyGameFilter() {
             empty.className = 'mods-empty';
             modsGrid.appendChild(empty);
         }
-        empty.textContent = game
-            ? `Для «${game}» пока нет модов. Стань первым — загрузи свой!`
-            : 'Модов пока нет.';
+        const inGame = game ? ` в игре «${game}»` : '';
+        if (searchQuery) {
+            empty.textContent = searchMode === 'author'
+                ? `У автора «${searchQuery}» пока нет модов${inGame}.`
+                : `По запросу «${searchQuery}» ничего не найдено${inGame}.`;
+        } else {
+            empty.textContent = game
+                ? `Для «${game}» пока нет модов. Стань первым — загрузи свой!`
+                : 'Модов пока нет.';
+        }
     } else {
         empty?.remove();
     }
+
+    updateSearchStatus(visible);
 }
 
 gameFilter?.addEventListener('change', applyGameFilter);
 
 document.querySelector('.btn-reset')?.addEventListener('click', () => {
     if (gameFilter) gameFilter.value = '';
+    clearSearch(false);
     applyGameFilter();
 });
 
@@ -927,6 +970,292 @@ function route(isInitial = false) {
 }
 
 window.addEventListener('hashchange', () => route());
+
+// ==========================================
+// ПОИСК (моды, авторы, игры)
+// ==========================================
+// Пока человек печатает — под строкой поиска появляются подсказки: моды, авторы и игры.
+// Enter (или пункт «Показать все результаты») фильтрует весь каталог по запросу.
+
+const searchBox = document.querySelector('.header__search');
+const searchInput = searchBox?.querySelector('input');
+let searchDropdown = null;
+let searchEntries = []; // пункты выпадающего списка: { type, data, el }
+let searchActive = -1;  // номер выбранного стрелками пункта
+
+function modsWord(n) {
+    const last = n % 10, lastTwo = n % 100;
+    if (last === 1 && lastTwo !== 11) return 'мод';
+    if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return 'мода';
+    return 'модов';
+}
+
+// Подсвечиваем найденные слова (весь текст экранируется)
+function highlight(text, tokens) {
+    if (!tokens.length) return escapeHtml(text);
+    const pattern = tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    return String(text)
+        .split(new RegExp(`(${pattern})`, 'gi'))
+        .map((part, i) => (i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)))
+        .join('');
+}
+
+// Индекс для поиска строим прямо из карточек в каталоге — так в него попадают и моды из базы, и демо-карточка
+function getSearchIndex() {
+    if (!modsGrid) return [];
+    return [...modsGrid.querySelectorAll('.mod-card')].map(card => ({ card, ...cardInfo(card) }));
+}
+
+function scoreMod(mod, tokens) {
+    const hay = normalizeText([mod.title, mod.description, mod.game, mod.category, mod.author].join(' '));
+    if (!tokens.every(t => hay.includes(t))) return 0;
+    const title = normalizeText(mod.title);
+    return 1 + (tokens.every(t => title.includes(t)) ? 2 : 0) + (title.startsWith(tokens[0]) ? 3 : 0);
+}
+
+function buildSearchDropdown() {
+    searchDropdown = document.createElement('div');
+    searchDropdown.className = 'search-dropdown hidden';
+    searchDropdown.setAttribute('role', 'listbox');
+    // mousedown не должен забирать фокус у строки поиска
+    searchDropdown.addEventListener('mousedown', (e) => e.preventDefault());
+    searchBox.appendChild(searchDropdown);
+}
+
+function closeSearchDropdown() {
+    searchDropdown?.classList.add('hidden');
+    searchEntries = [];
+    searchActive = -1;
+}
+
+function setSearchActive(index) {
+    searchEntries.forEach((entry, i) => entry.el.classList.toggle('is-active', i === index));
+    searchActive = index;
+    searchEntries[index]?.el.scrollIntoView({ block: 'nearest' });
+}
+
+function renderSuggestions(value) {
+    const tokens = queryTokens(value);
+    if (!tokens.length) {
+        closeSearchDropdown();
+        return;
+    }
+    if (!searchDropdown) buildSearchDropdown();
+
+    const index = getSearchIndex();
+
+    // Моды
+    const mods = index
+        .map(mod => ({ mod, score: scoreMod(mod, tokens) }))
+        .filter(x => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5)
+        .map(x => x.mod);
+
+    // Авторы (с количеством модов)
+    const authorMap = new Map();
+    index.forEach(mod => {
+        if (!mod.author) return;
+        const key = normalizeText(mod.author);
+        const entry = authorMap.get(key) || { name: mod.author, count: 0 };
+        entry.count++;
+        authorMap.set(key, entry);
+    });
+    const authors = [...authorMap.entries()]
+        .filter(([key]) => tokens.every(t => key.includes(t)))
+        .map(([key, a]) => ({ ...a, starts: key.startsWith(tokens[0]) }))
+        .sort((a, b) => Number(b.starts) - Number(a.starts) || b.count - a.count)
+        .slice(0, 3);
+
+    // Игры
+    const games = GAMES.filter(g => tokens.every(t => normalizeText(g.name).includes(t))).slice(0, 3);
+
+    searchDropdown.replaceChildren();
+    searchEntries = [];
+
+    const addGroup = (title) => {
+        const h = document.createElement('div');
+        h.className = 'search-group__title';
+        h.textContent = title;
+        searchDropdown.appendChild(h);
+    };
+    const addItem = (type, data, html, className = '') => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `search-item ${className}`.trim();
+        el.setAttribute('role', 'option');
+        el.innerHTML = html;
+        const entry = { type, data, el };
+        el.addEventListener('click', () => selectSearchEntry(entry));
+        el.addEventListener('mousemove', () => {
+            const i = searchEntries.indexOf(entry);
+            if (i !== searchActive) setSearchActive(i);
+        });
+        searchDropdown.appendChild(el);
+        searchEntries.push(entry);
+        return el;
+    };
+
+    if (mods.length) {
+        addGroup('Моды');
+        mods.forEach(mod => {
+            const el = addItem('mod', mod, `
+                <span class="search-item__thumb"></span>
+                <span class="search-item__body">
+                    <span class="search-item__title">${highlight(mod.title, tokens)}</span>
+                    <span class="search-item__meta">${escapeHtml(mod.game)} · ${escapeHtml(mod.author)}</span>
+                </span>`);
+            const cover = mod.card.querySelector('.mod-card__img');
+            if (cover) el.querySelector('.search-item__thumb').style.background = cover.style.background;
+        });
+    }
+
+    if (authors.length) {
+        addGroup('Авторы');
+        authors.forEach(author => {
+            addItem('author', author, `
+                <span class="search-item__thumb search-item__thumb--round">${escapeHtml(getInitials(author.name))}</span>
+                <span class="search-item__body">
+                    <span class="search-item__title">${highlight(author.name, tokens)}</span>
+                    <span class="search-item__meta">${author.count} ${modsWord(author.count)}</span>
+                </span>`);
+        });
+    }
+
+    if (games.length) {
+        addGroup('Игры');
+        games.forEach(game => {
+            addItem('game', game, `
+                <span class="search-item__thumb search-item__thumb--dot" style="background: ${game.color};"></span>
+                <span class="search-item__body">
+                    <span class="search-item__title">${highlight(game.name, tokens)}</span>
+                    <span class="search-item__meta">Открыть моды для игры</span>
+                </span>`);
+        });
+    }
+
+    if (!searchEntries.length) {
+        const empty = document.createElement('div');
+        empty.className = 'search-empty';
+        empty.textContent = `Ничего не найдено по запросу «${value.trim()}»`;
+        searchDropdown.appendChild(empty);
+    } else {
+        addItem('all', value.trim(), `Показать все результаты по запросу «${escapeHtml(value.trim())}»`, 'search-item--all');
+    }
+
+    searchDropdown.classList.remove('hidden');
+    searchActive = -1;
+}
+
+function goToCatalog() {
+    if (location.hash === '#catalog') route();
+    else location.hash = '#catalog';
+}
+
+// Полный поиск: фильтруем каталог по запросу
+function runSearch(query, mode = 'text') {
+    const q = query.trim();
+    if (!q) {
+        clearSearch();
+        return;
+    }
+    searchQuery = q;
+    searchMode = mode;
+    if (searchInput) searchInput.value = q;
+    if (gameFilter) gameFilter.value = '';
+    closeSearchDropdown();
+    searchInput?.blur();
+    applyGameFilter();
+    goToCatalog();
+}
+
+function clearSearch(apply = true) {
+    searchQuery = '';
+    searchMode = 'text';
+    if (searchInput) searchInput.value = '';
+    closeSearchDropdown();
+    if (apply) applyGameFilter();
+}
+
+function selectSearchEntry(entry) {
+    switch (entry.type) {
+        case 'mod':
+            closeSearchDropdown();
+            searchInput?.blur();
+            entry.data.card.click(); // открывает страницу мода
+            break;
+        case 'author':
+            runSearch(entry.data.name, 'author');
+            break;
+        case 'game':
+            clearSearch(false);
+            openGameInCatalog(entry.data.name);
+            break;
+        default:
+            runSearch(entry.data);
+    }
+}
+
+// Плашка над каталогом: «По запросу … найдено: N» + кнопка сброса
+function updateSearchStatus(visible) {
+    if (!modsGrid) return;
+    let status = modsGrid.querySelector('.search-status');
+    if (!searchQuery) {
+        status?.remove();
+        return;
+    }
+    if (!status) {
+        status = document.createElement('div');
+        status.className = 'search-status';
+        status.innerHTML = '<span class="search-status__text"></span><button type="button" class="search-status__clear">Сбросить поиск</button>';
+        status.querySelector('button').addEventListener('click', () => clearSearch());
+    }
+    status.querySelector('.search-status__text').textContent = searchMode === 'author'
+        ? `Моды автора «${searchQuery}»: ${visible}`
+        : `По запросу «${searchQuery}» найдено: ${visible}`;
+    modsGrid.prepend(status);
+}
+
+if (searchInput) {
+    searchInput.setAttribute('autocomplete', 'off');
+    searchInput.setAttribute('aria-label', 'Поиск модов, авторов и игр');
+
+    searchInput.addEventListener('input', () => {
+        const value = searchInput.value;
+        if (!value.trim() && searchQuery) {
+            clearSearch(); // очистили строку — сбросили и фильтр каталога
+            return;
+        }
+        renderSuggestions(value);
+    });
+
+    searchInput.addEventListener('focus', () => {
+        if (searchInput.value.trim() && searchInput.value.trim() !== searchQuery) renderSuggestions(searchInput.value);
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+        const open = searchDropdown && !searchDropdown.classList.contains('hidden') && searchEntries.length > 0;
+
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            if (!open) return;
+            e.preventDefault();
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            const next = (searchActive + step + searchEntries.length) % searchEntries.length;
+            setSearchActive(next);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (open && searchActive >= 0) selectSearchEntry(searchEntries[searchActive]);
+            else runSearch(searchInput.value);
+        } else if (e.key === 'Escape') {
+            closeSearchDropdown();
+        }
+    });
+
+    // Клик вне строки поиска закрывает подсказки
+    document.addEventListener('click', (e) => {
+        if (searchBox && !searchBox.contains(e.target)) closeSearchDropdown();
+    });
+}
 
 // ==========================================
 // АРХИВ МОДА (drag and drop)
@@ -1167,6 +1496,7 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
 
         // Показываем свой мод: сбрасываем фильтр по игре и добавляем карточку в начало
         if (gameFilter) gameFilter.value = '';
+        clearSearch(false);
         modsGrid?.insertAdjacentHTML('afterbegin', createModCard(saved));
         applyGameFilter();
 
