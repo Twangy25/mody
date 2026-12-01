@@ -60,6 +60,7 @@ const authModal = document.getElementById('authModal');
 const uploadModal = document.getElementById('uploadModal');
 const modDetailModal = document.getElementById('modDetailModal');
 const settingsModal = document.getElementById('settingsModal');
+const editModModal = document.getElementById('editModModal');
 const authBtn = document.getElementById('authBtn');
 const uploadBtn = document.getElementById('uploadBtn');
 
@@ -104,6 +105,11 @@ function rowToMod(row) {
         fileName: row.file_name,
         fileSize: row.file_size || 0,
         filePath: row.file_path || '',
+        userId: row.user_id || '',
+        fullDescription: row.full_description || '',
+        gameVersions: row.game_versions || '',
+        installNotes: row.install_notes || '',
+        updatedAt: row.updated_at || '',
         images: Array.isArray(row.images) ? row.images : [],
         createdAt: row.created_at
     };
@@ -160,6 +166,7 @@ async function createMod(mod, imageDataUrls, file) {
         file_name: mod.fileName,
         file_size: mod.fileSize,
         file_path: filePath,
+        game_versions: mod.gameVersions || null,
         images
     });
     if (error) throw stepError('сохранение записи в базу', error);
@@ -246,6 +253,7 @@ function closeModal(modal) {
         clearAuthMessages();
     }
     if (modal === settingsModal) resetSettingsForms();
+    if (modal === editModModal) setFormMessage('editModMessage', '');
 
     if (!document.querySelector('.modal.is-open')) {
         document.body.classList.remove('modal-open');
@@ -1487,7 +1495,9 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
         version: document.getElementById('modVersion').value.trim() || '1.0.0',
         author: currentUsername(),
         fileName: file.name,
-        fileSize: file.size
+        fileSize: file.size,
+        gameVersions: document.getElementById('modGameVersions')?.value.trim() || '',
+        userId: currentUser.id
     };
 
     try {
@@ -1617,8 +1627,7 @@ function fillDetailModal(modData) {
     if (statVals[0]) statVals[0].textContent = modData.downloads;
     if (statVals[1]) statVals[1].textContent = modData.rating;
 
-    const rows = document.querySelectorAll('.detail-table .table-row');
-    const sizeCell = rows[2]?.querySelector('span:last-child');
+    const sizeCell = document.getElementById('detailSize');
     if (sizeCell) {
         sizeCell.textContent = modData.fileSize ? formatFileSize(modData.fileSize) : '—';
     }
@@ -1630,6 +1639,7 @@ function fillDetailModal(modData) {
     }
 
     setGallery(modData.images, gameGradient(modData.game));
+    fillDetailExtras(modData);
 }
 
 // Делегирование: клик по любой карточке в сетке
@@ -1653,20 +1663,7 @@ modsGrid?.addEventListener('click', (e) => {
 
     let modData;
     if (saved) {
-        modData = {
-            title: saved.title || 'Без названия',
-            description: saved.description || 'Описание отсутствует.',
-            game: saved.game || 'Игра',
-            category: saved.category || 'Категория',
-            author: saved.author || 'Автор',
-            version: saved.version || '1.0.0',
-            fileSize: saved.fileSize || 0,
-            fileName: saved.fileName || '',
-            filePath: saved.filePath || '',
-            images: safeImages(saved),
-            downloads: '0',
-            rating: '★ 0.0'
-        };
+        modData = modToDetailData(saved);
     } else {
         // Захардкоженная карточка — берём данные из её HTML
         const stats = card.querySelectorAll('.stats span');
@@ -1680,6 +1677,12 @@ modsGrid?.addEventListener('click', (e) => {
             fileSize: 0,
             fileName: '',
             filePath: '',
+            id: '',
+            userId: '',
+            gameVersions: '',
+            fullDescription: '',
+            installNotes: '',
+            updatedAt: '',
             images: [],
             downloads: stats[0]?.textContent.replace('↓', '').trim() || '0',
             rating: stats[1]?.textContent.trim() || '★ 0.0'
@@ -1719,6 +1722,158 @@ function downloadMod() {
 }
 
 document.querySelectorAll('.js-download').forEach(btn => btn.addEventListener('click', downloadMod));
+
+// ==========================================
+// РЕДАКТИРОВАНИЕ МОДА (только автор)
+// ==========================================
+// Права проверяет база (правило mods_update_own): чужой мод изменить нельзя, даже если подделать страницу.
+
+const DEFAULT_DESCRIPTION_TEXT = 'Автор пока не добавил подробное описание.';
+const DEFAULT_INSTALL_TEXT = 'Автор пока не добавил инструкцию. Обычно достаточно распаковать архив в папку с игрой.';
+
+function isOwner(mod) {
+    return !!(currentUser && mod?.userId && mod.userId === currentUser.id);
+}
+
+function formatDate(iso) {
+    const date = new Date(iso);
+    if (!iso || Number.isNaN(date.getTime())) return '';
+    return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+// Поля мода → данные для страницы мода
+function modToDetailData(mod) {
+    return {
+        id: mod.id,
+        userId: mod.userId || '',
+        title: mod.title || 'Без названия',
+        description: mod.description || 'Описание отсутствует.',
+        fullDescription: mod.fullDescription || '',
+        installNotes: mod.installNotes || '',
+        gameVersions: mod.gameVersions || '',
+        game: mod.game || 'Игра',
+        category: mod.category || 'Категория',
+        author: mod.author || 'Автор',
+        version: mod.version || '1.0.0',
+        fileSize: mod.fileSize || 0,
+        fileName: mod.fileName || '',
+        filePath: mod.filePath || '',
+        images: safeImages(mod),
+        updatedAt: mod.updatedAt || mod.createdAt || '',
+        downloads: '0',
+        rating: '★ 0.0'
+    };
+}
+
+// Всё, что автор может менять и что показывается на странице мода
+function fillDetailExtras(modData) {
+    const gameVersions = modData.gameVersions || '';
+    const detailVersions = document.getElementById('detailGameVersions');
+    const widgetVersions = document.getElementById('widgetGameVersions');
+    if (detailVersions) detailVersions.textContent = gameVersions || '—';
+    if (widgetVersions) widgetVersions.textContent = gameVersions || 'Не указано';
+
+    const description = document.getElementById('descriptionText');
+    if (description) description.textContent = modData.fullDescription || modData.description || DEFAULT_DESCRIPTION_TEXT;
+
+    const install = document.getElementById('installText');
+    if (install) install.textContent = modData.installNotes || DEFAULT_INSTALL_TEXT;
+
+    const date = document.querySelector('.update-date');
+    if (date) date.textContent = formatDate(modData.updatedAt) || 'Недавно';
+
+    // Кнопка «Редактировать» видна только автору
+    document.getElementById('editModBtn')?.classList.toggle('hidden', !isOwner(modData));
+}
+
+// Обновляем карточку в каталоге после правки
+function refreshModCard(mod) {
+    if (!modsGrid) return;
+    const card = [...modsGrid.querySelectorAll('.mod-card')].find(c => c.dataset.id === mod.id);
+    if (!card) return;
+    const title = card.querySelector('h3');
+    const desc = card.querySelector('.mod-card__content p');
+    const category = card.querySelector('.category');
+    if (title) title.textContent = mod.title || 'Без названия';
+    if (desc) desc.textContent = mod.description || 'Описание отсутствует.';
+    if (category) category.textContent = mod.category || 'Разное';
+}
+
+function openEditMod() {
+    if (!currentMod || !isOwner(currentMod)) return;
+
+    document.getElementById('editModGame').textContent = currentMod.game;
+    document.getElementById('editTitle').value = currentMod.title;
+    document.getElementById('editDesc').value = currentMod.description === 'Описание отсутствует.' ? '' : currentMod.description;
+    document.getElementById('editFullDesc').value = currentMod.fullDescription || '';
+    document.getElementById('editVersion').value = currentMod.version;
+    document.getElementById('editGameVersions').value = currentMod.gameVersions || '';
+    document.getElementById('editInstall').value = currentMod.installNotes || '';
+
+    // Если категории мода нет в списке (например, старая), добавляем её, чтобы не потерять
+    const category = document.getElementById('editCategory');
+    if (currentMod.category && ![...category.options].some(o => o.value === currentMod.category)) {
+        category.add(new Option(currentMod.category, currentMod.category));
+    }
+    category.value = currentMod.category;
+
+    setFormMessage('editModMessage', '');
+    openModal(editModModal);
+}
+
+document.getElementById('editModBtn')?.addEventListener('click', openEditMod);
+
+document.getElementById('editModForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setFormMessage('editModMessage', '');
+
+    if (!supabase || !currentUser || !currentMod || !isOwner(currentMod)) {
+        setFormMessage('editModMessage', 'Редактировать мод может только его автор. Войди в свой аккаунт.');
+        return;
+    }
+
+    const value = (id) => document.getElementById(id).value.trim();
+    const orNull = (text) => text || null;
+
+    const changes = {
+        title: value('editTitle'),
+        description: value('editDesc'),
+        full_description: orNull(value('editFullDesc')),
+        category: document.getElementById('editCategory').value,
+        version: value('editVersion') || '1.0.0',
+        game_versions: orNull(value('editGameVersions')),
+        install_notes: orNull(value('editInstall'))
+    };
+    if (!changes.title) {
+        setFormMessage('editModMessage', 'Укажи название мода.');
+        return;
+    }
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Сохраняем…');
+    try {
+        const { data, error } = await supabase
+            .from('mods')
+            .update(changes)
+            .eq('id', currentMod.id)
+            .select('*');
+        if (error) throw error;
+        // Если правило доступа не пустило, ошибки нет, но и строк не вернулось
+        if (!data || data.length === 0) throw new Error('нет прав на изменение этого мода — войди в аккаунт заново');
+
+        const updated = rowToMod(data[0]);
+        modsCache.set(updated.id, updated);
+        refreshModCard(updated);
+        fillDetailModal(modToDetailData(updated));
+        applyGameFilter();
+        closeModal(editModModal);
+    } catch (err) {
+        console.error('Ошибка сохранения мода:', err);
+        setFormMessage('editModMessage', `Не удалось сохранить изменения: ${err.message || err}`);
+    } finally {
+        setButtonBusy(submitBtn, false);
+    }
+});
 
 // ==========================================
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ

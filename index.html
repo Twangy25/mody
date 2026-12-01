@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="css/components/games.css">
     <link rel="stylesheet" href="css/components/auth.css">
     <link rel="stylesheet" href="css/components/search.css">
+    <link rel="stylesheet" href="css/components/edit.css">
     <link rel="stylesheet" href="css/components/responsive.css">
 </head>
 <body>
@@ -395,6 +396,11 @@
                 </div>
 
                 <div class="form-group">
+                    <label>Версии игры <span class="form-hint">(необязательно)</span></label>
+                    <input type="text" id="modGameVersions" maxlength="100" placeholder="Например: 1.6 – 2.1">
+                </div>
+
+                <div class="form-group">
                     <label>Архив мода</label>
                     <div class="file-dropzone" id="dropzone">
                         <input type="file" id="modFileInput" required accept=".zip,.rar,.7z">
@@ -470,7 +476,8 @@
                     <div class="detail-table">
                         <div class="table-row"><span>Категория</span><span id="detailCategory"></span></div>
                         <div class="table-row"><span>Версия мода</span><span id="detailVersion"></span></div>
-                        <div class="table-row"><span>Размер архива</span><span>—</span></div>
+                        <div class="table-row"><span>Версии игры</span><span id="detailGameVersions">—</span></div>
+                        <div class="table-row"><span>Размер архива</span><span id="detailSize">—</span></div>
                     </div>
 
                     <button type="button" class="btn btn--primary w-100 detail-download-btn js-download">
@@ -478,6 +485,7 @@
                         Скачать мод
                     </button>
                     <p class="download-hint">Файл загружен пользователем и не проверялся антивирусом</p>
+                    <button type="button" class="btn btn--outline w-100 hidden" id="editModBtn">Редактировать мод</button>
                 </div>
             </div>
 
@@ -513,7 +521,7 @@
                                 <h4>Совместимость</h4>
                                 <div class="widget-table">
                                     <div class="w-row"><span>Игра</span><span id="widgetGame">Cyberpunk 2077</span></div>
-                                    <div class="w-row"><span>Версия игры</span><span>1.0 и выше</span></div>
+                                    <div class="w-row"><span>Версия игры</span><span id="widgetGameVersions">1.0 и выше</span></div>
                                     <div class="w-row"><span>Платформа</span><span>PC / Windows</span></div>
                                 </div>
                             </div>
@@ -529,18 +537,17 @@
 
                 <!-- Вкладка 2: Описание -->
                 <div class="tab-pane" id="tab-description">
-                    <div class="tab-placeholder">
+                    <div class="tab-placeholder tab-text">
                         <h2>Подробное описание</h2>
-                        <p>Здесь будет полный текст описания мода, который автор указал при загрузке. В будущем мы выведем сюда динамический текст.</p>
+                        <div class="rich-text" id="descriptionText"></div>
                     </div>
                 </div>
 
                 <!-- Вкладка 3: Установка -->
                 <div class="tab-pane" id="tab-install">
-                    <div class="tab-placeholder">
+                    <div class="tab-placeholder tab-text">
                         <h2>Инструкция по установке</h2>
-                        <p>1. Скачайте архив.<br>2. Распакуйте в папку с игрой.<br>3. Наслаждайтесь.</p>
-                        <p><em>(Здесь будет подробная инструкция)</em></p>
+                        <div class="rich-text" id="installText"></div>
                     </div>
                 </div>
 
@@ -567,6 +574,80 @@
         </div>
     </div>
 </div>
+
+    <!-- МОДАЛКА: РЕДАКТИРОВАНИЕ МОДА -->
+    <div class="modal" id="editModModal" aria-hidden="true">
+        <div class="modal__overlay" data-close></div>
+        <div class="modal__box modal__box--lg">
+            <div class="modal__header">
+                <div class="modal__logo">
+                    <div class="logo-icon">M</div> MODY
+                </div>
+                <button class="modal__close" data-close>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <h2 class="modal__title">Редактировать мод</h2>
+            <p class="modal__subtitle">Игра: <b id="editModGame"></b>. Игру, файл и фото изменить нельзя.</p>
+
+            <form class="modal__form" id="editModForm">
+                <div class="form-group">
+                    <label>Название мода</label>
+                    <input type="text" id="editTitle" maxlength="100" required>
+                </div>
+
+                <div class="form-group">
+                    <label>Краткое описание</label>
+                    <textarea rows="3" id="editDesc" maxlength="300" placeholder="Одно-два предложения: что меняет мод"></textarea>
+                    <span class="form-hint">Показывается на карточке мода. До 300 символов.</span>
+                </div>
+
+                <div class="form-group">
+                    <label>Подробное описание</label>
+                    <textarea rows="6" id="editFullDesc" maxlength="5000" placeholder="Полный рассказ о моде: возможности, особенности, что нового"></textarea>
+                    <span class="form-hint">Вкладка «Описание». Переносы строк сохраняются.</span>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Категория</label>
+                        <select class="select-custom" id="editCategory" required>
+                            
+                            <option value="Графика">Графика</option>
+                            <option value="Геймплей">Геймплей</option>
+                            <option value="Оружие">Оружие</option>
+                            <option value="Атмосфера">Атмосфера</option>
+                            <option value="Шейдеры">Шейдеры</option>
+                            <option value="Одежда">Одежда</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Версия мода</label>
+                        <input type="text" id="editVersion" maxlength="20" required>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Поддерживаемые версии игры</label>
+                    <input type="text" id="editGameVersions" maxlength="100" placeholder="Например: 1.6 – 2.1">
+                </div>
+
+                <div class="form-group">
+                    <label>Инструкция по установке</label>
+                    <textarea rows="6" id="editInstall" maxlength="5000" placeholder="1. Распакуй архив&#10;2. Скопируй папку в каталог игры&#10;3. ..."></textarea>
+                    <span class="form-hint">Вкладка «Установка». Переносы строк сохраняются.</span>
+                </div>
+
+                <p class="form-message hidden" id="editModMessage" role="alert"></p>
+
+                <div class="modal__actions">
+                    <button type="button" class="btn btn--outline" data-close>Отмена</button>
+                    <button type="submit" class="btn btn--primary">Сохранить</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- МОДАЛКА: НАСТРОЙКИ ПРОФИЛЯ -->
     <div class="modal" id="settingsModal" aria-hidden="true">
