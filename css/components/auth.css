@@ -42,6 +42,7 @@
 }
 .user-menu__logout {
     width: 100%;
+    text-align: left;
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);

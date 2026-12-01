@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="css/components/auth.css">
     <link rel="stylesheet" href="css/components/search.css">
     <link rel="stylesheet" href="css/components/edit.css">
+    <link rel="stylesheet" href="css/components/my-works.css">
     <link rel="stylesheet" href="css/components/responsive.css">
 </head>
 <body>
@@ -212,6 +213,25 @@
         </section>
 
         </div><!-- /#homeView -->
+
+        <!-- СТРАНИЦА: МОИ РАБОТЫ (#my-works) -->
+        <section class="my-works-page container hidden" id="myWorksView">
+            <div class="breadcrumbs">
+                <a href="#home">Главная</a> / <span class="current">Мои работы</span>
+            </div>
+
+            <div class="my-works-page__header">
+                <div>
+                    <h1>Мои работы</h1>
+                    <p id="myWorksSubtitle">Все моды, которые ты опубликовал.</p>
+                </div>
+                <button type="button" class="btn btn--primary" id="myWorksUpload">Загрузить мод</button>
+            </div>
+
+            <div class="my-works-state" id="myWorksStatus">Загружаем…</div>
+            <button type="button" class="btn btn--primary my-works-login hidden" id="myWorksLogin">Войти</button>
+            <div class="my-works-grid" id="myWorksGrid"></div>
+        </section>
 
         <!-- СТРАНИЦА: ВСЕ ИГРЫ (#games) -->
         <section class="games-page container hidden" id="gamesView">
@@ -512,8 +532,6 @@
                                 </div>
                                 
                             </div>
-
-                                
                         </div>
 
                         <div class="detail-sidebar">

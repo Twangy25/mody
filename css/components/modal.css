@@ -382,7 +382,7 @@ body.modal-open { overflow: hidden; }
 .detail-download-btn { padding: 16px; font-size: 16px; }
 .download-hint { text-align: center; font-size: 11px; color: var(--text-disabled); margin-top: 12px; }
 
-/* Табы */
+/*Табы*/
 .detail-tabs {
     display: flex; gap: 32px; border-bottom: 1px solid var(--border); margin-bottom: 32px;
 }
@@ -412,7 +412,7 @@ body.modal-open { overflow: hidden; }
 .feature-card h4 { font-size: 15px; margin-bottom: 8px; }
 .feature-card p { font-size: 12px; color: var(--text-muted); }
 
-/* Сайдбар */
+/*сайдбар*/
 .sidebar-widget {
     background-color: var(--bg-header); border: 1px solid var(--border);
     border-radius: var(--radius); padding: 24px; margin-bottom: 24px;
@@ -443,7 +443,7 @@ body.modal-open { overflow: hidden; }
     to { opacity: 1; transform: translateY(0); }
 }
 
-/* Стили для заглушек на вкладках */
+/* заглушки */
 .tab-placeholder {
     background-color: var(--bg-header);
     border: 1px solid var(--border);
@@ -487,7 +487,6 @@ body.modal-open { overflow: hidden; }
    ФОТО МОДА (загрузка и галерея)
    ========================================================================== */
 
-/* Форма загрузки стала выше — позволяем окну прокручиваться на низких экранах */
 .modal__box--lg {
     max-height: calc(100vh - 40px);
     overflow-y: auto;

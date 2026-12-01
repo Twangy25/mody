@@ -326,6 +326,7 @@ document.querySelectorAll('.toggle-password').forEach(btn => {
 const USERNAME_RE = /^[A-Za-zА-Яа-яЁё0-9_-]{3,20}$/;
 const authBtnOriginalHtml = authBtn ? authBtn.innerHTML : '';
 let currentUser = null;
+let authReady = false;     // true, когда стало известно, вошёл ли пользователь
 let currentProfile = null;   // { id, username, avatar_url } из таблицы profiles
 let currentAvatarUrl = '';
 let userMenu = null;
@@ -406,11 +407,13 @@ function buildUserMenu() {
     userMenu.innerHTML = `
         <div class="user-menu__name"></div>
         <div class="user-menu__email"></div>
+        <button type="button" class="user-menu__item user-menu__mine">Мои работы</button>
         <button type="button" class="user-menu__item user-menu__settings">Настройки</button>
         <button type="button" class="user-menu__logout">Выйти</button>
     `;
     authBtn.parentElement.appendChild(userMenu);
     userMenu.querySelector('.user-menu__logout').addEventListener('click', logout);
+    userMenu.querySelector('.user-menu__mine').addEventListener('click', openMyWorks);
     userMenu.querySelector('.user-menu__settings').addEventListener('click', openSettings);
 }
 
@@ -458,6 +461,9 @@ function initAuth() {
     if (!supabase) return;
     // Сработает при загрузке страницы (восстановление сессии), входе и выходе
     supabase.auth.onAuthStateChange((_event, session) => {
+        const previousId = currentUser?.id;
+        const firstCall = !authReady;
+        authReady = true;
         currentUser = session?.user ?? null;
         if (!currentUser) {
             currentProfile = null;
@@ -466,6 +472,12 @@ function initAuth() {
         updateAuthUI();
         // Запросы к Supabase не делаем прямо внутри обработчика — откладываем
         if (currentUser && currentProfile?.id !== currentUser.id) setTimeout(loadProfile, 0);
+
+        // Страница «Мои работы» следит за входом и выходом
+        if (location.hash === '#my-works') {
+            if (!currentUser && !firstCall) location.hash = '#home';             // вышел — уходим с этой страницы
+            else if (firstCall || previousId !== currentUser?.id) renderMyWorks(); // сессия определилась или сменился пользователь
+        }
     });
 }
 
@@ -963,13 +975,16 @@ document.querySelector('.btn-reset')?.addEventListener('click', () => {
 function route(isInitial = false) {
     const hash = location.hash;
     const showGames = hash === '#games';
+    const showMine = hash === '#my-works';
 
-    homeView?.classList.toggle('hidden', showGames);
+    homeView?.classList.toggle('hidden', showGames || showMine);
     gamesView?.classList.toggle('hidden', !showGames);
-    document.title = showGames ? 'Все игры — MODY' : HOME_TITLE;
+    myWorksView?.classList.toggle('hidden', !showMine);
+    document.title = showGames ? 'Все игры — MODY' : showMine ? 'Мои работы — MODY' : HOME_TITLE;
 
-    if (showGames) {
+    if (showGames || showMine) {
         window.scrollTo({ top: 0 });
+        if (showMine) renderMyWorks();
     } else if (hash === '#catalog') {
         document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
     } else if (!isInitial) {
@@ -1516,7 +1531,8 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
         renderImagePreviews();
 
         closeModal(uploadModal);
-        (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
+        if (location.hash === '#my-works') renderMyWorks();
+        else (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
     } catch (err) {
         console.error('Ошибка публикации мода:', err);
         alert(`Не удалось опубликовать мод.\n\nПричина — ${err.message || err}`);
@@ -1643,7 +1659,7 @@ function fillDetailModal(modData) {
 }
 
 // Делегирование: клик по любой карточке в сетке
-modsGrid?.addEventListener('click', (e) => {
+function handleModGridClick(e) {
     // Закладка не должна открывать мод
     const bookmark = e.target.closest('.bookmark');
     if (bookmark) {
@@ -1694,7 +1710,10 @@ modsGrid?.addEventListener('click', (e) => {
     const box = modDetailModal?.querySelector('.modal__box--detail');
     if (box) box.scrollTop = 0;
     openModal(modDetailModal);
-});
+}
+
+modsGrid?.addEventListener('click', handleModGridClick);
+document.getElementById('myWorksGrid')?.addEventListener('click', handleModGridClick);
 
 // ==========================================
 // СКАЧИВАНИЕ МОДА
@@ -1788,15 +1807,16 @@ function fillDetailExtras(modData) {
 
 // Обновляем карточку в каталоге после правки
 function refreshModCard(mod) {
-    if (!modsGrid) return;
-    const card = [...modsGrid.querySelectorAll('.mod-card')].find(c => c.dataset.id === mod.id);
-    if (!card) return;
-    const title = card.querySelector('h3');
-    const desc = card.querySelector('.mod-card__content p');
-    const category = card.querySelector('.category');
-    if (title) title.textContent = mod.title || 'Без названия';
-    if (desc) desc.textContent = mod.description || 'Описание отсутствует.';
-    if (category) category.textContent = mod.category || 'Разное';
+    // Карточка может быть и в каталоге, и на странице «Мои работы»
+    document.querySelectorAll('.mod-card').forEach(card => {
+        if (card.dataset.id !== mod.id) return;
+        const title = card.querySelector('h3');
+        const desc = card.querySelector('.mod-card__content p');
+        const category = card.querySelector('.category');
+        if (title) title.textContent = mod.title || 'Без названия';
+        if (desc) desc.textContent = mod.description || 'Описание отсутствует.';
+        if (category) category.textContent = mod.category || 'Разное';
+    });
 }
 
 function openEditMod() {
@@ -1874,6 +1894,86 @@ document.getElementById('editModForm')?.addEventListener('submit', async (e) => 
         setButtonBusy(submitBtn, false);
     }
 });
+
+// ==========================================
+// МОИ РАБОТЫ (страница #my-works)
+// ==========================================
+// Показывает все моды, которые загрузил вошедший пользователь. Открыть мод и отредактировать его
+// можно так же, как в каталоге: клик по карточке → «Редактировать мод».
+
+const myWorksView = document.getElementById('myWorksView');
+const myWorksGrid = document.getElementById('myWorksGrid');
+const myWorksStatus = document.getElementById('myWorksStatus');
+const myWorksSubtitle = document.getElementById('myWorksSubtitle');
+const myWorksLogin = document.getElementById('myWorksLogin');
+let myWorksRequest = 0; // номер последнего запроса — чтобы старый ответ не затёр новый
+
+function setMyWorksState(text, { showLogin = false } = {}) {
+    if (!myWorksGrid) return;
+    myWorksGrid.replaceChildren();
+    if (myWorksStatus) {
+        myWorksStatus.textContent = text;
+        myWorksStatus.classList.toggle('hidden', !text);
+    }
+    myWorksLogin?.classList.toggle('hidden', !showLogin);
+    if (myWorksSubtitle) myWorksSubtitle.textContent = 'Все моды, которые ты опубликовал.';
+}
+
+async function renderMyWorks() {
+    if (!myWorksGrid) return;
+
+    if (!supabase) {
+        setMyWorksState('База данных не подключена: заполни js/config.js.');
+        return;
+    }
+    // Пока неизвестно, вошёл ли пользователь, ждём (после ответа сессии список перерисуется сам)
+    if (!authReady) {
+        setMyWorksState('Загружаем…');
+        return;
+    }
+    if (!currentUser) {
+        setMyWorksState('Войди в аккаунт, чтобы увидеть свои работы.', { showLogin: true });
+        return;
+    }
+
+    const requestId = ++myWorksRequest;
+    setMyWorksState('Загружаем твои моды…');
+    try {
+        const { data, error } = await supabase
+            .from('mods')
+            .select('*')
+            .eq('user_id', currentUser.id)
+            .order('created_at', { ascending: false });
+        if (error) throw error;
+        if (requestId !== myWorksRequest) return; // пришёл более новый запрос
+
+        const mods = data.map(rowToMod);
+        mods.forEach(mod => modsCache.set(mod.id, mod));
+
+        if (!mods.length) {
+            setMyWorksState('Ты ещё не загрузил ни одного мода. Нажми «Загрузить мод», чтобы опубликовать первый.');
+            return;
+        }
+        myWorksGrid.innerHTML = mods.map(mod => createModCard(mod)).join('');
+        myWorksStatus?.classList.add('hidden');
+        if (myWorksSubtitle) {
+            myWorksSubtitle.textContent = `Всего: ${mods.length} ${modsWord(mods.length)}. Нажми на мод, чтобы открыть его и отредактировать.`;
+        }
+    } catch (err) {
+        if (requestId !== myWorksRequest) return;
+        console.error('Ошибка загрузки моих модов:', err);
+        setMyWorksState('Не удалось загрузить твои моды. Обнови страницу или попробуй позже.');
+    }
+}
+
+function openMyWorks() {
+    userMenu?.classList.add('hidden');
+    if (location.hash === '#my-works') route();
+    else location.hash = '#my-works';
+}
+
+myWorksLogin?.addEventListener('click', () => requireLogin('Войди, чтобы увидеть свои работы.'));
+document.getElementById('myWorksUpload')?.addEventListener('click', () => uploadBtn?.click());
 
 // ==========================================
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
