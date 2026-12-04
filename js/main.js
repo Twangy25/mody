@@ -110,6 +110,8 @@ function rowToMod(row) {
         gameVersions: row.game_versions || '',
         installNotes: row.install_notes || '',
         updatedAt: row.updated_at || '',
+        ratingAvg: Number(row.rating_avg) || 0,
+        ratingCount: Number(row.rating_count) || 0,
         images: Array.isArray(row.images) ? row.images : [],
         createdAt: row.created_at
     };
@@ -478,6 +480,8 @@ function initAuth() {
             if (!currentUser && !firstCall) location.hash = '#home';             // вышел — уходим с этой страницы
             else if (firstCall || previousId !== currentUser?.id) renderMyWorks(); // сессия определилась или сменился пользователь
         }
+
+        renderReviewsIfOpen();
     });
 }
 
@@ -1466,7 +1470,7 @@ function createModCard(mod) {
                 <p>${desc}</p>
                 <div class="mod-card__footer">
                     <span class="author">${author}</span>
-                    <div class="stats"><span>↓ 0</span><span>★ 0.0</span></div>
+                    <div class="stats"><span>↓ 0</span><span>★ ${formatRating(mod.ratingAvg)}</span></div>
                 </div>
             </div>
         </article>
@@ -1642,6 +1646,8 @@ function fillDetailModal(modData) {
     const statVals = document.querySelectorAll('.detail-stats .stat-val');
     if (statVals[0]) statVals[0].textContent = modData.downloads;
     if (statVals[1]) statVals[1].textContent = modData.rating;
+    renderRatingStat(modData);
+    resetReviewsTab();
 
     const sizeCell = document.getElementById('detailSize');
     if (sizeCell) {
@@ -1780,7 +1786,9 @@ function modToDetailData(mod) {
         images: safeImages(mod),
         updatedAt: mod.updatedAt || mod.createdAt || '',
         downloads: '0',
-        rating: '★ 0.0'
+        ratingAvg: Number(mod.ratingAvg) || 0,
+        ratingCount: mod.ratingCount || 0,
+        rating: `★ ${formatRating(mod.ratingAvg)}`
     };
 }
 
@@ -1976,6 +1984,370 @@ myWorksLogin?.addEventListener('click', () => requireLogin('Войди, чтоб
 document.getElementById('myWorksUpload')?.addEventListener('click', () => uploadBtn?.click());
 
 // ==========================================
+// ОТЗЫВЫ И ОЦЕНКИ (вкладка «Отзывы» на странице мода)
+// ==========================================
+// Один пользователь — один отзыв на мод (его можно изменить или удалить). Свой мод оценивать нельзя.
+// Средняя оценка и число оценок считает база (триггер) — сайт только показывает.
+
+const REVIEWS_PAGE_SIZE = 10;
+const REVIEW_MAX_LENGTH = 2000;
+const RATING_LABELS = ['', 'Ужасно', 'Плохо', 'Нормально', 'Хорошо', 'Отлично'];
+
+let reviewsState = { modId: '', list: [], status: 'idle', shown: REVIEWS_PAGE_SIZE }; // status: idle | loading | ready | error
+const reviewDraft = { key: '', rating: 0, body: '' }; // черновик формы; key — для какого отзыва он создан
+
+function plural(n, one, few, many) {
+    const last = n % 10, lastTwo = n % 100;
+    if (last === 1 && lastTwo !== 11) return one;
+    if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return few;
+    return many;
+}
+
+function formatRating(value) {
+    return (Number(value) || 0).toFixed(1);
+}
+
+// Пять звёзд, закрашенных на value из 5 (можно дробно: 3.7)
+function starsHtml(value) {
+    const percent = Math.max(0, Math.min(100, ((Number(value) || 0) / 5) * 100));
+    return `<span class="stars" role="img" aria-label="Оценка ${formatRating(value)} из 5">` +
+           `<span class="stars__base">★★★★★</span>` +
+           `<span class="stars__fill" style="width: ${percent}%">★★★★★</span></span>`;
+}
+
+function myReview() {
+    if (!currentUser) return null;
+    return reviewsState.list.find(r => r.user_id === currentUser.id) || null;
+}
+
+// Черновик пересоздаётся, когда меняется мод, пользователь или его сохранённый отзыв
+function syncDraft() {
+    const mine = myReview();
+    const key = `${reviewsState.modId}|${currentUser?.id || ''}|${mine?.id || ''}`;
+    if (reviewDraft.key === key) return;
+    reviewDraft.key = key;
+    reviewDraft.rating = mine?.rating || 0;
+    reviewDraft.body = mine?.body || '';
+}
+
+// Рейтинг в верхней части страницы мода и в названии вкладки
+function renderRatingStat(modData) {
+    const count = modData.ratingCount || 0;
+    const statVals = document.querySelectorAll('.detail-stats .stat-val');
+    const statLabels = document.querySelectorAll('.detail-stats .stat-label');
+    if (statVals[1]) statVals[1].textContent = modData.rating;
+    if (statLabels[1]) statLabels[1].textContent = count ? `Рейтинг · ${count}` : 'Рейтинг';
+    const tab = document.querySelector('.detail-tabs a[data-tab="reviews"]');
+    if (tab) tab.textContent = count ? `Отзывы (${count})` : 'Отзывы';
+}
+
+// Новая средняя оценка → обновляем карточки, страницу мода и кэш
+function applyRatingToUi(modId, avg, count) {
+    const cached = modsCache.get(modId);
+    if (cached) {
+        cached.ratingAvg = avg;
+        cached.ratingCount = count;
+    }
+    document.querySelectorAll('.mod-card').forEach(card => {
+        if (card.dataset.id !== modId) return;
+        const spans = card.querySelectorAll('.stats span');
+        if (spans[1]) spans[1].textContent = `★ ${formatRating(avg)}`;
+    });
+    if (currentMod?.id === modId) {
+        currentMod.ratingAvg = avg;
+        currentMod.ratingCount = count;
+        currentMod.rating = `★ ${formatRating(avg)}`;
+        renderRatingStat(currentMod);
+    }
+}
+
+function reviewsRoot() {
+    return document.getElementById('reviewsRoot');
+}
+
+function resetReviewsTab() {
+    reviewsState = { modId: '', list: [], status: 'idle', shown: REVIEWS_PAGE_SIZE };
+    const root = reviewsRoot();
+    if (root) root.innerHTML = '';
+}
+
+async function fetchReviews(modId) {
+    const { data, error } = await supabase
+        .from('reviews')
+        .select('id, user_id, rating, body, created_at, updated_at, profiles(username, avatar_url)')
+        .eq('mod_id', modId)
+        .order('created_at', { ascending: false })
+        .limit(200);
+    if (error) throw error;
+    return data;
+}
+
+// Открываем вкладку «Отзывы»: загружаем отзывы мода (или показываем уже загруженные)
+async function renderReviewsTab() {
+    const root = reviewsRoot();
+    if (!root || !currentMod) return;
+
+    if (!currentMod.id || !supabase) {
+        root.innerHTML = '<h2 class="detail-h2">Отзывы</h2><div class="review-note">Отзывы доступны у модов, которые опубликованы на сайте.</div>';
+        return;
+    }
+    if (reviewsState.modId === currentMod.id && reviewsState.status === 'ready') {
+        renderReviews();
+        return;
+    }
+
+    const modId = currentMod.id;
+    reviewsState = { modId, list: [], status: 'loading', shown: REVIEWS_PAGE_SIZE };
+    root.innerHTML = '<h2 class="detail-h2">Отзывы</h2><div class="review-note">Загружаем отзывы…</div>';
+
+    try {
+        const list = await fetchReviews(modId);
+        if (currentMod?.id !== modId) return; // пользователь уже открыл другой мод
+        reviewsState.list = list;
+        reviewsState.status = 'ready';
+        renderReviews();
+    } catch (err) {
+        if (currentMod?.id !== modId) return;
+        console.error('Ошибка загрузки отзывов:', err);
+        reviewsState.status = 'error';
+        root.innerHTML = '<h2 class="detail-h2">Отзывы</h2><div class="review-note">Не удалось загрузить отзывы.</div>' +
+                         '<button type="button" class="btn btn--outline" data-review-retry>Попробовать снова</button>';
+    }
+}
+
+// Если вкладка «Отзывы» открыта прямо сейчас — перерисовываем (например, после входа)
+function renderReviewsIfOpen() {
+    const open = document.getElementById('tab-reviews')?.classList.contains('active') &&
+                 modDetailModal?.classList.contains('is-open');
+    if (open) renderReviews();
+}
+
+function renderReviews() {
+    const root = reviewsRoot();
+    if (!root || !currentMod?.id) return;
+    syncDraft();
+
+    const list = reviewsState.list;
+    const mine = myReview();
+    const avg = Number(currentMod.ratingAvg) || 0;
+    const total = currentMod.ratingCount || list.length;
+
+    // --- сводка: средняя оценка и распределение по звёздам ---
+    const counts = [0, 0, 0, 0, 0, 0];
+    list.forEach(r => { counts[r.rating]++; });
+    const bars = [5, 4, 3, 2, 1].map(star => {
+        const share = list.length ? Math.round((counts[star] / list.length) * 100) : 0;
+        return `<div class="rating-bar"><span class="rating-bar__label">${star} ★</span>` +
+               `<span class="rating-bar__track"><span class="rating-bar__fill" style="width: ${share}%"></span></span>` +
+               `<span class="rating-bar__count">${counts[star]}</span></div>`;
+    }).join('');
+
+    const summary = `
+        <div class="reviews-summary">
+            <div class="reviews-summary__score">
+                <div class="reviews-summary__value">${total ? formatRating(avg) : '—'}</div>
+                ${starsHtml(avg)}
+                <div class="reviews-summary__count">${total ? `${total} ${plural(total, 'оценка', 'оценки', 'оценок')}` : 'Пока нет оценок'}</div>
+            </div>
+            <div class="reviews-summary__bars">${bars}</div>
+        </div>`;
+
+    // --- форма / приглашение войти ---
+    let formBlock;
+    if (!currentUser) {
+        formBlock = `<div class="review-box"><p class="review-note">Войди в аккаунт, чтобы оставить отзыв и оценку.</p>
+                     <button type="button" class="btn btn--primary" data-review-login>Войти</button></div>`;
+    } else if (isOwner(currentMod)) {
+        formBlock = '<div class="review-box"><p class="review-note">Автор не может оценивать свой мод.</p></div>';
+    } else {
+        const stars = [1, 2, 3, 4, 5].map(n =>
+            `<button type="button" class="star-btn${n <= reviewDraft.rating ? ' is-on' : ''}" data-star="${n}" ` +
+            `aria-label="${n} из 5 — ${RATING_LABELS[n]}" aria-pressed="${n === reviewDraft.rating}">★</button>`
+        ).join('');
+        formBlock = `
+            <form class="review-box review-form" id="reviewForm">
+                <h3 class="review-form__title">${mine ? 'Твой отзыв' : 'Оставить отзыв'}</h3>
+                <div class="star-picker">
+                    <div class="star-picker__stars">${stars}</div>
+                    <span class="star-picker__label">${RATING_LABELS[reviewDraft.rating] || 'Выбери оценку'}</span>
+                </div>
+                <textarea id="reviewBody" rows="4" maxlength="${REVIEW_MAX_LENGTH}"
+                    placeholder="Расскажи, как работает мод (необязательно)"></textarea>
+                <p class="form-message hidden" id="reviewMessage" role="alert"></p>
+                <div class="review-form__actions">
+                    <button type="submit" class="btn btn--primary">${mine ? 'Сохранить изменения' : 'Отправить отзыв'}</button>
+                    ${mine ? '<button type="button" class="btn btn--outline" data-review-delete>Удалить отзыв</button>' : ''}
+                </div>
+            </form>`;
+    }
+
+    // --- список отзывов (свой — первым) ---
+    const ordered = mine ? [mine, ...list.filter(r => r !== mine)] : list;
+    const visible = ordered.slice(0, reviewsState.shown);
+    const items = visible.map((r, i) => {
+        const name = r.profiles?.username || 'Пользователь';
+        const date = new Date(r.created_at).toLocaleDateString('ru-RU');
+        return `
+            <article class="review${r === mine ? ' is-mine' : ''}">
+                <div class="avatar review__avatar" data-index="${i}"></div>
+                <div class="review__main">
+                    <div class="review__head">
+                        <span class="review__name">${escapeHtml(name)}</span>
+                        ${r === mine ? '<span class="review__badge">Твой отзыв</span>' : ''}
+                        ${starsHtml(r.rating)}
+                        <span class="review__date">${date}${r.updated_at ? ' · изменён' : ''}</span>
+                    </div>
+                    ${r.body ? `<p class="review__text">${escapeHtml(r.body)}</p>` : ''}
+                </div>
+            </article>`;
+    }).join('');
+
+    const rest = ordered.length - visible.length;
+    root.innerHTML = `
+        <h2 class="detail-h2">Отзывы${list.length ? ` (${list.length})` : ''}</h2>
+        ${summary}
+        ${formBlock}
+        <div class="review-list">${items || '<p class="review-note">Пока нет отзывов. Стань первым!</p>'}</div>
+        ${rest > 0 ? `<button type="button" class="btn btn--outline review-more" data-review-more>Показать ещё (${rest})</button>` : ''}`;
+
+    // Текст отзыва и аватарки ставим через DOM (без innerHTML)
+    const body = document.getElementById('reviewBody');
+    if (body) body.value = reviewDraft.body;
+    root.querySelectorAll('.review__avatar').forEach(el => {
+        const r = visible[Number(el.dataset.index)];
+        fillAvatar(el, r.profiles?.avatar_url, r.profiles?.username || 'Пользователь');
+    });
+}
+
+function reviewErrorText(err) {
+    const text = String(err?.message || err || '');
+    if (/row-level security|42501/i.test(text)) return 'Не получилось: нужно войти заново, и нельзя оценивать свой мод.';
+    return `Не удалось сохранить отзыв: ${text}`;
+}
+
+// После любого изменения: перечитываем отзывы и среднюю оценку мода
+async function afterReviewChange() {
+    const modId = currentMod?.id;
+    if (!modId) return;
+    const [list, ratingResult] = await Promise.all([
+        fetchReviews(modId),
+        supabase.from('mods').select('rating_avg, rating_count').eq('id', modId).maybeSingle()
+    ]);
+    if (currentMod?.id !== modId) return;
+
+    reviewsState.list = list;
+    reviewsState.status = 'ready';
+    reviewDraft.key = ''; // черновик заново возьмётся из сохранённого отзыва
+    if (ratingResult.data) {
+        applyRatingToUi(modId, Number(ratingResult.data.rating_avg) || 0, ratingResult.data.rating_count || 0);
+    }
+    renderReviews();
+}
+
+async function submitReview(form) {
+    if (!supabase || !currentUser || !currentMod?.id) return;
+    setFormMessage('reviewMessage', '');
+
+    if (!reviewDraft.rating) {
+        setFormMessage('reviewMessage', 'Выбери оценку от 1 до 5 звёзд.');
+        return;
+    }
+    const body = document.getElementById('reviewBody').value.trim();
+    const mine = myReview();
+
+    const submitBtn = form.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Сохраняем…');
+    try {
+        if (mine) {
+            const { data, error } = await supabase
+                .from('reviews')
+                .update({ rating: reviewDraft.rating, body })
+                .eq('id', mine.id)
+                .select('id');
+            if (error) throw error;
+            if (!data || data.length === 0) throw new Error('нет прав на изменение этого отзыва');
+        } else {
+            const { error } = await supabase
+                .from('reviews')
+                .insert({ mod_id: currentMod.id, rating: reviewDraft.rating, body });
+            if (error && error.code !== '23505') throw error; // 23505 — отзыв уже есть: просто перечитаем
+        }
+        await afterReviewChange();
+    } catch (err) {
+        console.error('Ошибка отправки отзыва:', err);
+        setFormMessage('reviewMessage', reviewErrorText(err));
+        setButtonBusy(submitBtn, false);
+    }
+}
+
+async function deleteReview() {
+    const mine = myReview();
+    if (!supabase || !mine) return;
+    if (!confirm('Удалить твой отзыв?')) return;
+
+    try {
+        const { data, error } = await supabase.from('reviews').delete().eq('id', mine.id).select('id');
+        if (error) throw error;
+        if (!data || data.length === 0) throw new Error('нет прав на удаление этого отзыва');
+        await afterReviewChange();
+    } catch (err) {
+        console.error('Ошибка удаления отзыва:', err);
+        setFormMessage('reviewMessage', reviewErrorText(err));
+    }
+}
+
+// Подсветка звёзд при наведении и выборе (без перерисовки всей вкладки)
+function paintStars(upTo) {
+    document.querySelectorAll('#reviewForm .star-btn').forEach(btn => {
+        btn.classList.toggle('is-on', Number(btn.dataset.star) <= upTo);
+    });
+    const label = document.querySelector('#reviewForm .star-picker__label');
+    if (label) label.textContent = RATING_LABELS[upTo] || 'Выбери оценку';
+}
+
+const reviewsRootEl = reviewsRoot();
+if (reviewsRootEl) {
+    reviewsRootEl.addEventListener('click', (e) => {
+        const star = e.target.closest('[data-star]');
+        if (star) {
+            reviewDraft.rating = Number(star.dataset.star);
+            star.setAttribute('aria-pressed', 'true');
+            paintStars(reviewDraft.rating);
+            return;
+        }
+        if (e.target.closest('[data-review-login]')) {
+            requireLogin('Войди, чтобы оставить отзыв.');
+        } else if (e.target.closest('[data-review-delete]')) {
+            deleteReview();
+        } else if (e.target.closest('[data-review-more]')) {
+            reviewsState.shown += REVIEWS_PAGE_SIZE;
+            renderReviews();
+        } else if (e.target.closest('[data-review-retry]')) {
+            reviewsState.status = 'idle';
+            renderReviewsTab();
+        }
+    });
+
+    reviewsRootEl.addEventListener('mouseover', (e) => {
+        const star = e.target.closest('[data-star]');
+        if (star) paintStars(Number(star.dataset.star));
+    });
+    reviewsRootEl.addEventListener('mouseout', (e) => {
+        if (e.target.closest('[data-star]')) paintStars(reviewDraft.rating);
+    });
+
+    reviewsRootEl.addEventListener('input', (e) => {
+        if (e.target.id === 'reviewBody') reviewDraft.body = e.target.value;
+    });
+
+    reviewsRootEl.addEventListener('submit', (e) => {
+        if (e.target.id !== 'reviewForm') return;
+        e.preventDefault();
+        submitReview(e.target);
+    });
+}
+
+// ==========================================
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
 // ==========================================
 
@@ -1986,6 +2358,7 @@ function activateTab(tabName) {
     document.querySelectorAll('.tab-pane').forEach(p => {
         p.classList.toggle('active', p.id === `tab-${tabName}`);
     });
+    if (tabName === 'reviews') renderReviewsTab();
 }
 
 function resetDetailTabs() {

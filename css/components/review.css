@@ -1,0 +1,254 @@
+/* ==========================================================================
+   ОТЗЫВЫ И ОЦЕНКИ
+   ========================================================================== */
+:root {
+    --star: #F5B73D;
+}
+
+/* Окно входа поверх страницы мода (например, из вкладки «Отзывы») */
+#authModal {
+    z-index: 1100;
+}
+
+/* --- Звёзды ---------------------------------------------------------------- */
+.stars {
+    position: relative;
+    display: inline-block;
+    line-height: 1;
+    letter-spacing: 2px;
+    white-space: nowrap;
+}
+.stars__base {
+    color: var(--border);
+}
+.stars__fill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: hidden;
+    color: var(--star);
+    white-space: nowrap;
+}
+
+/* --- Сводка ------------------------------------------------------------------ */
+.reviews-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 24px 48px;
+    margin-bottom: 24px;
+    padding: 24px;
+    background-color: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.reviews-summary__score {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 130px;
+}
+.reviews-summary__score .stars {
+    font-size: 20px;
+}
+.reviews-summary__value {
+    font-size: 44px;
+    font-weight: 700;
+    line-height: 1;
+}
+.reviews-summary__count {
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.reviews-summary__bars {
+    flex: 1;
+    min-width: 220px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.rating-bar {
+    display: grid;
+    grid-template-columns: 32px 1fr 28px;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+.rating-bar__track {
+    height: 8px;
+    border-radius: 4px;
+    background-color: var(--bg-surface);
+    overflow: hidden;
+}
+.rating-bar__fill {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+    background-color: var(--star);
+}
+.rating-bar__count {
+    text-align: right;
+}
+
+/* --- Форма отзыва ------------------------------------------------------------- */
+.review-box {
+    margin-bottom: 32px;
+    padding: 20px 24px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.review-box .btn {
+    margin-top: 4px;
+}
+.review-note {
+    color: var(--text-muted);
+    font-size: 15px;
+    line-height: 1.5;
+    margin-bottom: 12px;
+}
+.review-box .review-note:last-child {
+    margin-bottom: 0;
+}
+
+.review-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.review-form__title {
+    font-size: 16px;
+    font-weight: 600;
+}
+.review-form textarea {
+    width: 100%;
+    min-height: 96px;
+    padding: 12px 14px;
+    resize: vertical;
+    background-color: var(--bg-body);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font: inherit;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s;
+}
+.review-form textarea:focus {
+    border-color: var(--accent);
+}
+.review-form textarea::placeholder {
+    color: var(--text-disabled);
+}
+.review-form__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.star-picker {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+}
+.star-picker__stars {
+    display: flex;
+    gap: 2px;
+}
+.star-btn {
+    padding: 2px;
+    font-size: 30px;
+    line-height: 1;
+    color: var(--border);
+    transition: color 0.15s, transform 0.15s;
+}
+.star-btn.is-on {
+    color: var(--star);
+}
+.star-btn:hover {
+    transform: scale(1.12);
+}
+.star-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+.star-picker__label {
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+/* --- Список отзывов ------------------------------------------------------------ */
+.review-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.review {
+    display: flex;
+    gap: 14px;
+    padding: 18px 20px;
+    background-color: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.review.is-mine {
+    border-color: var(--accent);
+}
+.review__avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 13px;
+}
+.review__main {
+    min-width: 0;
+    flex: 1;
+}
+.review__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+}
+.review__name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.review__badge {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background-color: rgba(42, 191, 191, 0.15);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+}
+.review__head .stars {
+    font-size: 14px;
+}
+.review__date {
+    font-size: 12px;
+    color: var(--text-disabled);
+}
+.review__text {
+    margin-top: 8px;
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.review-more {
+    display: block;
+    margin: 20px auto 0;
+}
+
+@media (max-width: 600px) {
+    .reviews-summary { padding: 18px; gap: 20px; }
+    .review-box { padding: 16px; }
+    .review { padding: 14px; gap: 12px; }
+    .star-btn { font-size: 34px; }
+}
