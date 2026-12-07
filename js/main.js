@@ -110,6 +110,7 @@ function rowToMod(row) {
         gameVersions: row.game_versions || '',
         installNotes: row.install_notes || '',
         updatedAt: row.updated_at || '',
+        downloads: Number(row.downloads) || 0,
         ratingAvg: Number(row.rating_avg) || 0,
         ratingCount: Number(row.rating_count) || 0,
         images: Array.isArray(row.images) ? row.images : [],
@@ -256,6 +257,7 @@ function closeModal(modal) {
     }
     if (modal === settingsModal) resetSettingsForms();
     if (modal === editModModal) setFormMessage('editModMessage', '');
+    if (modal === guideEditorModal) resetGuideEditor();
 
     if (!document.querySelector('.modal.is-open')) {
         document.body.classList.remove('modal-open');
@@ -410,12 +412,14 @@ function buildUserMenu() {
         <div class="user-menu__name"></div>
         <div class="user-menu__email"></div>
         <button type="button" class="user-menu__item user-menu__mine">Мои работы</button>
+        <button type="button" class="user-menu__item user-menu__guides">Мои руководства</button>
         <button type="button" class="user-menu__item user-menu__settings">Настройки</button>
         <button type="button" class="user-menu__logout">Выйти</button>
     `;
     authBtn.parentElement.appendChild(userMenu);
     userMenu.querySelector('.user-menu__logout').addEventListener('click', logout);
     userMenu.querySelector('.user-menu__mine').addEventListener('click', openMyWorks);
+    userMenu.querySelector('.user-menu__guides').addEventListener('click', openMyGuides);
     userMenu.querySelector('.user-menu__settings').addEventListener('click', openSettings);
 }
 
@@ -475,10 +479,17 @@ function initAuth() {
         // Запросы к Supabase не делаем прямо внутри обработчика — откладываем
         if (currentUser && currentProfile?.id !== currentUser.id) setTimeout(loadProfile, 0);
 
-        // Страница «Мои работы» следит за входом и выходом
-        if (location.hash === '#my-works') {
-            if (!currentUser && !firstCall) location.hash = '#home';             // вышел — уходим с этой страницы
-            else if (firstCall || previousId !== currentUser?.id) renderMyWorks(); // сессия определилась или сменился пользователь
+        // Страницы «Мои работы» и «Мои руководства» следят за входом и выходом
+        const onProtected = location.hash === '#my-works' || location.hash === '#my-guides';
+        const userChanged = firstCall || previousId !== currentUser?.id;
+        if (onProtected) {
+            if (!currentUser && !firstCall) location.hash = '#home';   // вышел — уходим с этой страницы
+            else if (userChanged) {
+                if (location.hash === '#my-works') renderMyWorks();
+                else renderMyGuides();
+            }
+        } else if (location.hash.startsWith('#guide/') && userChanged) {
+            renderGuideReader(decodeURIComponent(location.hash.slice(7))); // черновики видны только автору
         }
 
         renderReviewsIfOpen();
@@ -976,20 +987,34 @@ document.querySelector('.btn-reset')?.addEventListener('click', () => {
 
 // ---------- «Страницы» (hash-роутинг: #games, #catalog, #home) ----------
 
-function route(isInitial = false) {
+function parseRoute() {
     const hash = location.hash;
-    const showGames = hash === '#games';
-    const showMine = hash === '#my-works';
+    if (hash === '#games') return { view: 'games' };
+    if (hash === '#my-works') return { view: 'myworks' };
+    if (hash === '#guides') return { view: 'guides' };
+    if (hash === '#my-guides') return { view: 'myguides' };
+    if (hash.startsWith('#guide/')) return { view: 'guide', id: decodeURIComponent(hash.slice(7)) };
+    return { view: 'home', hash };
+}
 
-    homeView?.classList.toggle('hidden', showGames || showMine);
-    gamesView?.classList.toggle('hidden', !showGames);
-    myWorksView?.classList.toggle('hidden', !showMine);
-    document.title = showGames ? 'Все игры — MODY' : showMine ? 'Мои работы — MODY' : HOME_TITLE;
+function route(isInitial = false) {
+    const current = parseRoute();
+    const views = { home: homeView, games: gamesView, myworks: myWorksView, guides: guidesView, myguides: myGuidesView, guide: guideView };
+    Object.entries(views).forEach(([name, el]) => el?.classList.toggle('hidden', name !== current.view));
 
-    if (showGames || showMine) {
+    const titles = {
+        games: 'Все игры — MODY', myworks: 'Мои работы — MODY', guides: 'Гайды — MODY',
+        myguides: 'Мои руководства — MODY', guide: 'Гайд — MODY'
+    };
+    document.title = titles[current.view] || HOME_TITLE;
+
+    if (current.view !== 'home') {
         window.scrollTo({ top: 0 });
-        if (showMine) renderMyWorks();
-    } else if (hash === '#catalog') {
+        if (current.view === 'myworks') renderMyWorks();
+        else if (current.view === 'guides') renderGuidesPage();
+        else if (current.view === 'myguides') renderMyGuides();
+        else if (current.view === 'guide') renderGuideReader(current.id);
+    } else if (current.hash === '#catalog') {
         document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
     } else if (!isInitial) {
         window.scrollTo({ top: 0 });
@@ -1470,7 +1495,7 @@ function createModCard(mod) {
                 <p>${desc}</p>
                 <div class="mod-card__footer">
                     <span class="author">${author}</span>
-                    <div class="stats"><span>↓ 0</span><span>★ ${formatRating(mod.ratingAvg)}</span></div>
+                    <div class="stats"><span>↓ ${formatCount(mod.downloads)}</span><span>★ ${formatRating(mod.ratingAvg)}</span></div>
                 </div>
             </div>
         </article>
@@ -1744,6 +1769,64 @@ function downloadMod() {
     document.body.appendChild(link);
     link.click();
     link.remove();
+
+    trackDownload(currentMod); // скачивание не ждёт ответа базы
+}
+
+// Короткая запись числа: 999 → 999, 1250 → 1.3K, 15000 → 15K
+function formatCount(value) {
+    const n = Math.max(0, Math.floor(Number(value) || 0));
+    if (n < 1000) return String(n);
+    const short = n < 10000 ? (n / 1000).toFixed(1) : String(Math.round(n / 1000));
+    return `${short.replace(/\.0$/, '')}K`;
+}
+
+// Анонимный ключ устройства: так база отличает одного гостя от другого, не зная, кто он.
+// Вошедшего пользователя база определяет по аккаунту сама.
+function getClientId() {
+    try {
+        let id = localStorage.getItem('mody_client_id');
+        if (!id) {
+            id = crypto.randomUUID();
+            localStorage.setItem('mody_client_id', id);
+        }
+        return id;
+    } catch {
+        return '';
+    }
+}
+
+// Новое число скачиваний → карточки, страница мода и кэш
+function applyDownloadsToUi(modId, count) {
+    const cached = modsCache.get(modId);
+    if (cached) cached.downloads = count;
+
+    document.querySelectorAll('.mod-card').forEach(card => {
+        if (card.dataset.id !== modId) return;
+        const first = card.querySelector('.stats span');
+        if (first) first.textContent = `↓ ${formatCount(count)}`;
+    });
+
+    if (currentMod?.id === modId) {
+        currentMod.downloads = formatCount(count);
+        const statVal = document.querySelector('.detail-stats .stat-val');
+        if (statVal) statVal.textContent = currentMod.downloads;
+    }
+}
+
+// Сообщаем базе о скачивании: она засчитывает один раз на человека (аккаунт или устройство)
+async function trackDownload(mod) {
+    if (!supabase || !mod?.id) return;
+    try {
+        const { data, error } = await supabase.rpc('register_download', {
+            p_mod_id: mod.id,
+            p_client_id: getClientId()
+        });
+        if (error) throw error;
+        if (typeof data === 'number') applyDownloadsToUi(mod.id, data);
+    } catch (err) {
+        console.error('Не удалось учесть скачивание:', err);
+    }
 }
 
 document.querySelectorAll('.js-download').forEach(btn => btn.addEventListener('click', downloadMod));
@@ -1785,7 +1868,7 @@ function modToDetailData(mod) {
         filePath: mod.filePath || '',
         images: safeImages(mod),
         updatedAt: mod.updatedAt || mod.createdAt || '',
-        downloads: '0',
+        downloads: formatCount(mod.downloads),
         ratingAvg: Number(mod.ratingAvg) || 0,
         ratingCount: mod.ratingCount || 0,
         rating: `★ ${formatRating(mod.ratingAvg)}`
@@ -2348,6 +2431,698 @@ if (reviewsRootEl) {
 }
 
 // ==========================================
+// ГАЙДЫ (чтение, написание, «Мои руководства»)
+// ==========================================
+// Гайд — это статья в простой разметке (заголовки, списки, ссылки, код). Автор может сохранить черновик
+// и опубликовать позже. Права проверяет база: опубликованные гайды видят все, черновики — только автор.
+
+const GUIDE_LIST_COLUMNS = 'id, user_id, title, summary, game, cover_url, author, status, created_at, updated_at, published_at';
+const GUIDE_COVERS_BUCKET = 'guide-covers';
+const GUIDE_COVERS_URL_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/${GUIDE_COVERS_BUCKET}/`;
+const GUIDE_MIN_BODY = 100;      // минимум символов для публикации
+const GUIDES_PAGE_STEP = 12;
+
+const guidesView = document.getElementById('guidesView');
+const myGuidesView = document.getElementById('myGuidesView');
+const guideView = document.getElementById('guideView');
+const guideEditorModal = document.getElementById('guideEditorModal');
+
+// ---------- Безопасная разметка ----------
+// Весь текст сначала экранируется, и только потом превращается в теги из небольшого набора.
+// Ссылки — только http(s). Картинки и сырой HTML не поддерживаются.
+function renderMarkdown(source) {
+    const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let i = 0;
+
+    const inline = (raw) => {
+        const codes = [];
+        let s = String(raw).replace(/`([^`\n]+)`/g, (_, code) => {
+            codes.push(code);
+            return `\u0000${codes.length - 1}\u0000`;
+        });
+        s = escapeHtml(s);
+        s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, '$1<em>$2</em>');
+        s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer nofollow">$1</a>');
+        return s.replace(/\u0000(\d+)\u0000/g, (_, n) => `<code>${escapeHtml(codes[Number(n)])}</code>`);
+    };
+
+    const isBlank = (line) => /^\s*$/.test(line);
+    const isBullet = (line) => /^\s*[-*]\s+/.test(line);
+    const isNumbered = (line) => /^\s*\d+[.)]\s+/.test(line);
+
+    while (i < lines.length) {
+        const line = lines[i];
+        if (isBlank(line)) { i++; continue; }
+
+        if (/^```/.test(line)) { // блок кода
+            const code = [];
+            i++;
+            while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i++; }
+            i++;
+            out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+            continue;
+        }
+
+        const heading = line.match(/^(#{1,3})\s+(.+)$/);
+        if (heading) {
+            const level = heading[1].length + 1; // # → h2, ## → h3, ### → h4 (h1 — название гайда)
+            out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+            i++;
+            continue;
+        }
+
+        if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+
+        if (/^>\s?/.test(line)) {
+            const quote = [];
+            while (i < lines.length && /^>\s?/.test(lines[i])) { quote.push(lines[i].replace(/^>\s?/, '')); i++; }
+            out.push(`<blockquote>${quote.map(inline).join('<br>')}</blockquote>`);
+            continue;
+        }
+
+        if (isBullet(line) || isNumbered(line)) {
+            const ordered = isNumbered(line);
+            const test = ordered ? isNumbered : isBullet;
+            const items = [];
+            while (i < lines.length && test(lines[i])) {
+                items.push(lines[i].replace(ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*]\s+/, ''));
+                i++;
+            }
+            const tag = ordered ? 'ol' : 'ul';
+            out.push(`<${tag}>${items.map(item => `<li>${inline(item)}</li>`).join('')}</${tag}>`);
+            continue;
+        }
+
+        const paragraph = [];
+        while (i < lines.length && !isBlank(lines[i]) &&
+               !/^(```|#{1,3}\s|>\s?|\s*[-*]\s+|\s*\d+[.)]\s+|\s*(-{3,}|\*{3,})\s*$)/.test(lines[i])) {
+            paragraph.push(lines[i]);
+            i++;
+        }
+        if (!paragraph.length) { paragraph.push(line); i++; } // защита от зацикливания
+        out.push(`<p>${paragraph.map(inline).join('<br>')}</p>`);
+    }
+    return out.join('\n');
+}
+
+function readingMinutes(text) {
+    const words = String(text ?? '').trim().split(/\s+/).filter(Boolean).length;
+    return Math.max(1, Math.round(words / 180));
+}
+
+function shortDate(iso) {
+    const date = new Date(iso);
+    return !iso || Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('ru-RU');
+}
+
+function isSafeGuideCover(url) {
+    return typeof url === 'string' && url.startsWith(GUIDE_COVERS_URL_PREFIX) && !/['"()\s<>]/.test(url);
+}
+
+function guideBackground(guide) {
+    const gradient = guide.game ? gameGradient(guide.game) : DEFAULT_GRADIENT;
+    return isSafeGuideCover(guide.cover_url) ? `url('${guide.cover_url}') center / cover no-repeat, ${gradient}` : gradient;
+}
+
+function guideCardHtml(guide) {
+    return `
+        <a href="#guide/${escapeHtml(guide.id)}" class="guide-card">
+            <div class="guide-card__img" style="background: ${guideBackground(guide)};"><span class="badge">${escapeHtml(guide.game || 'Гайд')}</span></div>
+            <h3>${escapeHtml(guide.title)}</h3>
+            ${guide.summary ? `<p>${escapeHtml(guide.summary)}</p>` : ''}
+            <div class="guide-card__meta">${escapeHtml(guide.author || 'Автор')} · ${shortDate(guide.published_at || guide.created_at)}</div>
+        </a>`;
+}
+
+const GUIDES_EMPTY_HTML = `
+    <div class="guides-empty">
+        <p>Пока нет ни одного гайда. Поделись опытом: расскажи, как поставить моды, собрать сборку или настроить игру.</p>
+        <button type="button" class="btn btn--primary" data-write-guide>Написать первый гайд</button>
+    </div>`;
+
+// ---------- Загрузка данных ----------
+async function fetchPublishedGuides(limit) {
+    const { data, error } = await supabase
+        .from('guides')
+        .select(GUIDE_LIST_COLUMNS)
+        .eq('status', 'published')
+        .order('published_at', { ascending: false })
+        .limit(limit);
+    if (error) throw error;
+    return data;
+}
+
+async function fetchGuideFull(id) {
+    const { data, error } = await supabase
+        .from('guides')
+        .select('*, profiles(username, avatar_url)')
+        .eq('id', id)
+        .maybeSingle();
+    if (error) throw error;
+    return data;
+}
+
+// ---------- Главная: блок «Не знаешь, с чего начать?» ----------
+async function renderHomeGuides() {
+    const grid = document.getElementById('homeGuides');
+    if (!grid) return;
+    if (!supabase) {
+        grid.innerHTML = '<div class="guides-empty"><p>Гайды появятся, когда будет подключена база данных.</p></div>';
+        return;
+    }
+    try {
+        const guides = await fetchPublishedGuides(3);
+        grid.innerHTML = guides.length ? guides.map(guideCardHtml).join('') : GUIDES_EMPTY_HTML;
+    } catch (err) {
+        console.error('Ошибка загрузки гайдов:', err);
+        grid.innerHTML = '<div class="guides-empty"><p>Не удалось загрузить гайды. Обнови страницу.</p></div>';
+    }
+}
+
+// ---------- Страница «Все гайды» (#guides) ----------
+let guidesPage = { list: null, shown: GUIDES_PAGE_STEP };
+
+function guidesPageFilter() {
+    const query = normalizeText(document.getElementById('guidesSearch')?.value || '');
+    const tokens = query ? query.split(' ') : [];
+    const game = document.getElementById('guidesGame')?.value || '';
+    return (guidesPage.list || []).filter(g => {
+        if (game && g.game !== game) return false;
+        const hay = normalizeText([g.title, g.summary, g.author, g.game].join(' '));
+        return tokens.every(t => hay.includes(t));
+    });
+}
+
+function drawGuidesPage() {
+    const grid = document.getElementById('guidesGrid');
+    const status = document.getElementById('guidesStatus');
+    const more = document.getElementById('guidesMore');
+    if (!grid) return;
+
+    const filtered = guidesPageFilter();
+    const visible = filtered.slice(0, guidesPage.shown);
+    grid.innerHTML = visible.map(guideCardHtml).join('');
+    more?.classList.toggle('hidden', filtered.length <= visible.length);
+
+    if (!guidesPage.list.length) {
+        status.textContent = '';
+        grid.innerHTML = GUIDES_EMPTY_HTML;
+    } else if (!filtered.length) {
+        status.textContent = 'По вашему запросу гайдов не нашлось.';
+    } else {
+        status.textContent = `Найдено: ${filtered.length}`;
+    }
+}
+
+async function renderGuidesPage() {
+    const status = document.getElementById('guidesStatus');
+    const grid = document.getElementById('guidesGrid');
+    if (!status || !grid) return;
+    if (!supabase) {
+        status.textContent = 'База данных не подключена: заполни js/config.js.';
+        return;
+    }
+    if (guidesPage.list) {
+        drawGuidesPage();
+        return;
+    }
+    status.textContent = 'Загружаем гайды…';
+    grid.innerHTML = '';
+    try {
+        guidesPage = { list: await fetchPublishedGuides(100), shown: GUIDES_PAGE_STEP };
+        drawGuidesPage();
+    } catch (err) {
+        console.error('Ошибка загрузки гайдов:', err);
+        status.textContent = 'Не удалось загрузить гайды. Обнови страницу.';
+    }
+}
+
+// Список устарел (что-то опубликовали, изменили или удалили) — загрузим заново
+function invalidateGuides() {
+    guidesPage = { list: null, shown: GUIDES_PAGE_STEP };
+    renderHomeGuides();
+}
+
+// ---------- Страница гайда (#guide/<id>) ----------
+let guideReaderRequest = 0;
+
+async function renderGuideReader(id) {
+    const article = document.getElementById('guideArticle');
+    const crumb = document.getElementById('guideCrumb');
+    if (!article) return;
+    if (crumb) crumb.textContent = 'Гайд';
+
+    if (!supabase) {
+        article.innerHTML = '<div class="guide-state">База данных не подключена: заполни js/config.js.</div>';
+        return;
+    }
+    if (!authReady) {
+        article.innerHTML = '<div class="guide-state">Загружаем…</div>'; // после определения сессии страница перерисуется
+        return;
+    }
+
+    const requestId = ++guideReaderRequest;
+    article.innerHTML = '<div class="guide-state">Загружаем гайд…</div>';
+    try {
+        const guide = await fetchGuideFull(id);
+        if (requestId !== guideReaderRequest) return;
+        if (!guide) {
+            article.innerHTML = '<div class="guide-state"><h2>Гайд не найден</h2><p>Возможно, он удалён или ещё не опубликован.</p><a class="btn btn--primary" href="#guides">Все гайды</a></div>';
+            document.title = HOME_TITLE;
+            return;
+        }
+
+        const mine = !!currentUser && guide.user_id === currentUser.id;
+        const name = guide.profiles?.username || guide.author || 'Автор';
+        document.title = `${guide.title} — MODY`;
+        if (crumb) crumb.textContent = guide.title;
+
+        article.innerHTML = `
+            ${isSafeGuideCover(guide.cover_url) ? `<div class="guide-hero" style="background: url('${guide.cover_url}') center / cover no-repeat;"></div>` : ''}
+            <div class="guide-tags">
+                <span class="badge">${escapeHtml(guide.game || 'Общее')}</span>
+                ${guide.status === 'draft' ? '<span class="status-badge is-draft">Черновик — виден только тебе</span>' : ''}
+            </div>
+            <h1 class="guide-title">${escapeHtml(guide.title)}</h1>
+            ${guide.summary ? `<p class="guide-lead">${escapeHtml(guide.summary)}</p>` : ''}
+            <div class="guide-author">
+                <div class="avatar guide-author__avatar"></div>
+                <div>
+                    <div class="guide-author__name">${escapeHtml(name)}</div>
+                    <div class="guide-author__meta">${shortDate(guide.published_at || guide.created_at)} · ${readingMinutes(guide.body)} мин чтения</div>
+                </div>
+            </div>
+            <div class="guide-body">${renderMarkdown(guide.body) || '<p>Текст гайда пока пуст.</p>'}</div>
+            <div class="guide-actions">
+                <a class="btn btn--outline" href="#guides">← Все гайды</a>
+                ${mine ? '<button type="button" class="btn btn--outline" data-reader-edit>Редактировать</button><button type="button" class="btn btn--outline btn--danger" data-reader-delete>Удалить</button>' : ''}
+            </div>`;
+        fillAvatar(article.querySelector('.guide-author__avatar'), guide.profiles?.avatar_url, name);
+        article.dataset.guideId = guide.id;
+        article._guide = guide; // нужен кнопке «Редактировать»
+    } catch (err) {
+        if (requestId !== guideReaderRequest) return;
+        console.error('Ошибка загрузки гайда:', err);
+        article.innerHTML = '<div class="guide-state">Не удалось загрузить гайд. Обнови страницу.</div>';
+    }
+}
+
+// ---------- Мои руководства (#my-guides) ----------
+let myGuidesRequest = 0;
+
+function setMyGuidesState(text, { showLogin = false } = {}) {
+    const list = document.getElementById('myGuidesList');
+    const status = document.getElementById('myGuidesStatus');
+    if (list) list.replaceChildren();
+    if (status) {
+        status.textContent = text;
+        status.classList.toggle('hidden', !text);
+    }
+    document.getElementById('myGuidesLogin')?.classList.toggle('hidden', !showLogin);
+}
+
+async function renderMyGuides() {
+    const list = document.getElementById('myGuidesList');
+    if (!list) return;
+
+    if (!supabase) { setMyGuidesState('База данных не подключена: заполни js/config.js.'); return; }
+    if (!authReady) { setMyGuidesState('Загружаем…'); return; }
+    if (!currentUser) { setMyGuidesState('Войди в аккаунт, чтобы увидеть свои руководства.', { showLogin: true }); return; }
+
+    const requestId = ++myGuidesRequest;
+    setMyGuidesState('Загружаем твои руководства…');
+    try {
+        const { data, error } = await supabase
+            .from('guides')
+            .select(GUIDE_LIST_COLUMNS)
+            .eq('user_id', currentUser.id)
+            .order('created_at', { ascending: false });
+        if (error) throw error;
+        if (requestId !== myGuidesRequest) return;
+
+        if (!data.length) {
+            setMyGuidesState('Ты ещё не написал ни одного руководства. Нажми «Написать гайд», чтобы начать.');
+            return;
+        }
+        document.getElementById('myGuidesStatus')?.classList.add('hidden');
+        const drafts = data.filter(g => g.status === 'draft').length;
+        const sub = document.getElementById('myGuidesSubtitle');
+        if (sub) sub.textContent = `Всего: ${data.length}${drafts ? `, черновиков: ${drafts}` : ''}.`;
+
+        list.innerHTML = data.map(g => `
+            <article class="my-guide" data-id="${escapeHtml(g.id)}" data-status="${escapeHtml(g.status)}">
+                <div class="my-guide__cover" style="background: ${guideBackground(g)};"></div>
+                <div class="my-guide__main">
+                    <div class="my-guide__top">
+                        <a class="my-guide__title" href="#guide/${escapeHtml(g.id)}">${escapeHtml(g.title)}</a>
+                        <span class="status-badge ${g.status === 'published' ? 'is-published' : 'is-draft'}">${g.status === 'published' ? 'Опубликован' : 'Черновик'}</span>
+                    </div>
+                    ${g.summary ? `<p class="my-guide__summary">${escapeHtml(g.summary)}</p>` : ''}
+                    <div class="my-guide__meta">${escapeHtml(g.game || 'Общее')} · ${shortDate(g.updated_at || g.created_at)}</div>
+                </div>
+                <div class="my-guide__actions">
+                    <button type="button" class="btn btn--outline" data-guide-action="edit">Редактировать</button>
+                    <button type="button" class="btn btn--outline" data-guide-action="toggle">${g.status === 'published' ? 'Снять с публикации' : 'Опубликовать'}</button>
+                    <button type="button" class="btn btn--outline btn--danger" data-guide-action="delete">Удалить</button>
+                </div>
+            </article>`).join('');
+    } catch (err) {
+        if (requestId !== myGuidesRequest) return;
+        console.error('Ошибка загрузки руководств:', err);
+        setMyGuidesState('Не удалось загрузить руководства. Обнови страницу или попробуй позже.');
+    }
+}
+
+function openMyGuides() {
+    userMenu?.classList.add('hidden');
+    if (location.hash === '#my-guides') route();
+    else location.hash = '#my-guides';
+}
+
+// ---------- Редактор гайда ----------
+const guideEditor = { id: null, status: 'draft', coverUrl: '', coverData: null, removeCover: false, busy: false };
+
+function resetGuideEditor() {
+    Object.assign(guideEditor, { id: null, status: 'draft', coverUrl: '', coverData: null, removeCover: false, busy: false });
+    document.getElementById('guideForm')?.reset();
+    setFormMessage('guideMessage', '');
+    showGuideTab('write');
+}
+
+function startNewGuide() {
+    if (!supabase) {
+        alert('База данных не подключена: заполни js/config.js.');
+        return;
+    }
+    if (!currentUser) {
+        requireLogin('Войди в аккаунт, чтобы написать гайд.');
+        return;
+    }
+    openGuideEditor(null);
+}
+
+function paintGuideCover() {
+    const preview = document.getElementById('guideCoverPreview');
+    const remove = document.getElementById('guideCoverRemove');
+    if (!preview) return;
+    const src = guideEditor.coverData || (!guideEditor.removeCover && isSafeGuideCover(guideEditor.coverUrl) ? guideEditor.coverUrl : '');
+    preview.style.background = src ? `url('${src}') center / cover no-repeat` : '';
+    preview.classList.toggle('has-image', !!src);
+    remove?.classList.toggle('hidden', !src);
+}
+
+function openGuideEditor(guide) {
+    resetGuideEditor();
+
+    const select = document.getElementById('guideGame');
+    select.innerHTML = '<option value="">Общее (для всех игр)</option>' +
+        GAMES.map(g => `<option value="${escapeHtml(g.name)}">${escapeHtml(g.name)}</option>`).join('');
+
+    if (guide) {
+        guideEditor.id = guide.id;
+        guideEditor.status = guide.status;
+        guideEditor.coverUrl = guide.cover_url || '';
+        document.getElementById('guideTitle').value = guide.title || '';
+        document.getElementById('guideSummary').value = guide.summary || '';
+        document.getElementById('guideBody').value = guide.body || '';
+        if (guide.game && ![...select.options].some(o => o.value === guide.game)) select.add(new Option(guide.game, guide.game));
+        select.value = guide.game || '';
+    }
+
+    const published = guideEditor.status === 'published';
+    document.getElementById('guideEditorTitle').textContent = guide ? 'Редактировать гайд' : 'Новый гайд';
+    const first = document.getElementById('guideSaveMain');
+    const second = document.getElementById('guideSaveAlt');
+    first.textContent = published ? 'Сохранить изменения' : 'Опубликовать';
+    first.dataset.status = published ? 'published' : 'published';
+    second.textContent = published ? 'Снять с публикации' : 'Сохранить черновик';
+    second.dataset.status = published ? 'draft' : 'draft';
+    document.getElementById('guideDeleteBtn')?.classList.toggle('hidden', !guide);
+
+    paintGuideCover();
+    openModal(guideEditorModal);
+}
+
+function showGuideTab(tab) {
+    const writing = tab === 'write';
+    document.getElementById('guideWritePane')?.classList.toggle('hidden', !writing);
+    document.getElementById('guidePreview')?.classList.toggle('hidden', writing);
+    document.querySelectorAll('[data-guide-tab]').forEach(btn => btn.classList.toggle('is-active', btn.dataset.guideTab === tab));
+    if (!writing) {
+        const body = document.getElementById('guideBody').value;
+        document.getElementById('guidePreview').innerHTML = body.trim()
+            ? `<div class="guide-body">${renderMarkdown(body)}</div>`
+            : '<p class="review-note">Здесь появится предпросмотр. Напиши что-нибудь на вкладке «Текст».</p>';
+    }
+}
+
+// Кнопки форматирования над полем текста
+function applyMarkdown(action) {
+    const area = document.getElementById('guideBody');
+    if (!area) return;
+    const { selectionStart: start, selectionEnd: end, value } = area;
+    const selected = value.slice(start, end);
+
+    const wrap = (before, after, placeholder) => {
+        const inner = selected || placeholder;
+        area.setRangeText(before + inner + after, start, end, 'end');
+        area.setSelectionRange(start + before.length, start + before.length + inner.length);
+    };
+    const prefixLines = (makePrefix) => {
+        const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+        const nextBreak = value.indexOf('\n', end);
+        const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+        const block = value.slice(lineStart, lineEnd).split('\n').map((line, n) => makePrefix(n) + line).join('\n');
+        area.setRangeText(block, lineStart, lineEnd, 'select');
+    };
+
+    switch (action) {
+        case 'bold': wrap('**', '**', 'жирный текст'); break;
+        case 'italic': wrap('*', '*', 'курсив'); break;
+        case 'code': wrap('`', '`', 'код'); break;
+        case 'link': wrap('[', '](https://)', 'текст ссылки'); break;
+        case 'h2': prefixLines(() => '# '); break;
+        case 'h3': prefixLines(() => '## '); break;
+        case 'ul': prefixLines(() => '- '); break;
+        case 'ol': prefixLines((n) => `${n + 1}. `); break;
+        case 'quote': prefixLines(() => '> '); break;
+        default: return;
+    }
+    area.focus();
+}
+
+async function uploadGuideCover(dataUrl) {
+    const blob = await (await fetch(dataUrl)).blob();
+    const path = `${currentUser.id}/${Date.now()}.jpg`;
+    const { error } = await supabase.storage
+        .from(GUIDE_COVERS_BUCKET)
+        .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+    if (error) throw error;
+    return supabase.storage.from(GUIDE_COVERS_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+function removeGuideCoverFile(url) {
+    if (!isSafeGuideCover(url) || !supabase) return;
+    supabase.storage.from(GUIDE_COVERS_BUCKET).remove([url.slice(GUIDE_COVERS_URL_PREFIX.length)]).catch(() => {});
+}
+
+async function saveGuide(targetStatus) {
+    if (!supabase || !currentUser || guideEditor.busy) return;
+    setFormMessage('guideMessage', '');
+
+    const title = document.getElementById('guideTitle').value.trim();
+    const summary = document.getElementById('guideSummary').value.trim();
+    const body = document.getElementById('guideBody').value.trim();
+    const game = document.getElementById('guideGame').value || null;
+
+    if (!title) {
+        setFormMessage('guideMessage', 'Укажи название гайда.');
+        return;
+    }
+    if (targetStatus === 'published' && body.length < GUIDE_MIN_BODY) {
+        setFormMessage('guideMessage', `Для публикации нужен текст не короче ${GUIDE_MIN_BODY} символов. Пока можно сохранить черновик.`);
+        return;
+    }
+
+    guideEditor.busy = true;
+    const buttons = [...document.querySelectorAll('#guideForm button[type="submit"]')];
+    buttons.forEach(b => { b.disabled = true; });
+    setFormMessage('guideMessage', 'Сохраняем…', 'info');
+
+    try {
+        let coverUrl = guideEditor.removeCover ? null : (guideEditor.coverUrl || null);
+        if (guideEditor.coverData) coverUrl = await uploadGuideCover(guideEditor.coverData);
+
+        const payload = { title, summary, body, game, cover_url: coverUrl, status: targetStatus };
+        let id = guideEditor.id;
+        if (id) {
+            const { data, error } = await supabase.from('guides').update(payload).eq('id', id).select('id');
+            if (error) throw error;
+            if (!data || data.length === 0) throw new Error('нет прав на изменение этого гайда — войди заново');
+        } else {
+            const { data, error } = await supabase.from('guides').insert(payload).select('id').single();
+            if (error) throw error;
+            id = data.id;
+        }
+
+        if (guideEditor.coverUrl && guideEditor.coverUrl !== coverUrl) removeGuideCoverFile(guideEditor.coverUrl);
+
+        closeModal(guideEditorModal);
+        invalidateGuides();
+        // Опубликовали — показываем гайд, сохранили черновик — открываем «Мои руководства»
+        const target = targetStatus === 'published' ? `#guide/${id}` : '#my-guides';
+        if (location.hash === target) route();
+        else location.hash = target;
+    } catch (err) {
+        console.error('Ошибка сохранения гайда:', err);
+        setFormMessage('guideMessage', `Не удалось сохранить гайд: ${err.message || err}`);
+    } finally {
+        guideEditor.busy = false;
+        buttons.forEach(b => { b.disabled = false; });
+    }
+}
+
+async function deleteGuide(id, coverUrl = '') {
+    if (!supabase || !id) return false;
+    if (!confirm('Удалить гайд? Это действие нельзя отменить.')) return false;
+    try {
+        const { data, error } = await supabase.from('guides').delete().eq('id', id).select('id');
+        if (error) throw error;
+        if (!data || data.length === 0) throw new Error('нет прав на удаление этого гайда');
+        removeGuideCoverFile(coverUrl);
+        invalidateGuides();
+        return true;
+    } catch (err) {
+        console.error('Ошибка удаления гайда:', err);
+        alert(`Не удалось удалить гайд: ${err.message || err}`);
+        return false;
+    }
+}
+
+// ---------- Обработчики ----------
+// Любая кнопка «Написать гайд»
+document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-write-guide]')) startNewGuide();
+});
+
+document.getElementById('myGuidesLogin')?.addEventListener('click', () => requireLogin('Войди, чтобы увидеть свои руководства.'));
+
+// Кнопки на странице гайда
+document.getElementById('guideArticle')?.addEventListener('click', async (e) => {
+    const article = e.currentTarget;
+    const guide = article._guide;
+    if (!guide) return;
+    if (e.target.closest('[data-reader-edit]')) {
+        openGuideEditor(guide);
+    } else if (e.target.closest('[data-reader-delete]')) {
+        if (await deleteGuide(guide.id, guide.cover_url)) location.hash = '#my-guides';
+    }
+});
+
+// Кнопки в списке «Мои руководства»
+document.getElementById('myGuidesList')?.addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-guide-action]');
+    if (!button) return;
+    const row = button.closest('.my-guide');
+    const id = row.dataset.id;
+    const action = button.dataset.guideAction;
+    button.disabled = true;
+    try {
+        if (action === 'delete') {
+            const full = await fetchGuideFull(id);
+            if (await deleteGuide(id, full?.cover_url)) renderMyGuides();
+        } else {
+            const guide = await fetchGuideFull(id);
+            if (!guide) { renderMyGuides(); return; }
+            if (action === 'edit') {
+                openGuideEditor(guide);
+            } else if (action === 'toggle') {
+                const publishing = guide.status !== 'published';
+                if (publishing && (guide.body || '').trim().length < GUIDE_MIN_BODY) {
+                    alert(`Для публикации нужен текст не короче ${GUIDE_MIN_BODY} символов. Допиши гайд и опубликуй его.`);
+                    openGuideEditor(guide);
+                    return;
+                }
+                const { data, error } = await supabase.from('guides')
+                    .update({ status: publishing ? 'published' : 'draft' }).eq('id', id).select('id');
+                if (error) throw error;
+                if (!data || data.length === 0) throw new Error('нет прав на изменение этого гайда');
+                invalidateGuides();
+                renderMyGuides();
+            }
+        }
+    } catch (err) {
+        console.error('Ошибка действия с гайдом:', err);
+        alert(`Не удалось выполнить действие: ${err.message || err}`);
+    } finally {
+        button.disabled = false;
+    }
+});
+
+// Страница «Все гайды»: поиск, фильтр, «Показать ещё»
+document.getElementById('guidesSearch')?.addEventListener('input', () => { guidesPage.shown = GUIDES_PAGE_STEP; if (guidesPage.list) drawGuidesPage(); });
+document.getElementById('guidesGame')?.addEventListener('change', () => { guidesPage.shown = GUIDES_PAGE_STEP; if (guidesPage.list) drawGuidesPage(); });
+document.getElementById('guidesMore')?.addEventListener('click', () => { guidesPage.shown += GUIDES_PAGE_STEP; drawGuidesPage(); });
+
+// Редактор: вкладки, форматирование, обложка, отправка
+document.querySelectorAll('[data-guide-tab]').forEach(btn => btn.addEventListener('click', () => showGuideTab(btn.dataset.guideTab)));
+document.querySelectorAll('[data-md]').forEach(btn => btn.addEventListener('click', () => applyMarkdown(btn.dataset.md)));
+
+document.getElementById('guideCoverInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        setFormMessage('guideMessage', 'Для обложки подходят только PNG, JPG и WEBP.');
+        return;
+    }
+    if (file.size > MAX_IMAGE_SIZE) {
+        setFormMessage('guideMessage', 'Обложка больше 10 МБ. Выбери поменьше.');
+        return;
+    }
+    try {
+        guideEditor.coverData = await compressImage(file);
+        guideEditor.removeCover = false;
+        setFormMessage('guideMessage', '');
+        paintGuideCover();
+    } catch {
+        setFormMessage('guideMessage', 'Не удалось прочитать изображение.');
+    }
+});
+
+document.getElementById('guideCoverRemove')?.addEventListener('click', () => {
+    guideEditor.coverData = null;
+    guideEditor.removeCover = true;
+    paintGuideCover();
+});
+
+document.getElementById('guideForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveGuide(e.submitter?.dataset.status || 'draft');
+});
+
+document.getElementById('guideDeleteBtn')?.addEventListener('click', async () => {
+    const id = guideEditor.id;
+    const cover = guideEditor.coverUrl;
+    if (!id) return;
+    if (await deleteGuide(id, cover)) {
+        closeModal(guideEditorModal);
+        if (location.hash.startsWith('#guide/')) location.hash = '#my-guides';
+        else if (location.hash === '#my-guides') renderMyGuides();
+    }
+});
+
+// Поле «игра» на странице «Все гайды»
+(function fillGuidesGameFilter() {
+    const select = document.getElementById('guidesGame');
+    if (!select) return;
+    select.innerHTML = '<option value="">Все игры</option>' +
+        GAMES.map(g => `<option value="${escapeHtml(g.name)}">${escapeHtml(g.name)}</option>`).join('');
+})();
+
+// ==========================================
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
 // ==========================================
 
@@ -2382,3 +3157,4 @@ initAuth();
 applyGameFilter();
 renderSavedMods();
 route(true);
+renderHomeGuides();

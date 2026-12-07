@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="css/components/edit.css">
     <link rel="stylesheet" href="css/components/my-works.css">
     <link rel="stylesheet" href="css/components/reviews.css">
+    <link rel="stylesheet" href="css/components/guides.css">
     <link rel="stylesheet" href="css/components/responsive.css">
 </head>
 <body>
@@ -173,27 +174,16 @@
         </section>
 
         <!-- НЕ ЗНАЕШЬ С ЧЕГО НАЧАТЬ -->
-        <section class="section container">
+        <section class="section container" id="guidesSection">
             <div class="section__header">
                 <h2>Не знаешь, с чего начать?</h2>
-                <a href="#" class="section__link">Все гайды <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
+                <div class="section__actions">
+                    <button type="button" class="btn btn--outline" data-write-guide>Написать гайд</button>
+                    <a href="#guides" class="section__link">Все гайды <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
+                </div>
             </div>
-            <div class="guides-grid">
-                <a href="#" class="guide-card">
-                    <div class="guide-card__img" style="background: #1e293b;"><span class="badge">Гайды</span></div>
-                    <h3>Графика на максимуме</h3>
-                    <p>Лучшие моды для преображения картинки в Cyberpunk 2077.</p>
-                </a>
-                <a href="#" class="guide-card">
-                    <div class="guide-card__img" style="background: #064e3b;"><span class="badge">Гайды</span></div>
-                    <h3>Ещё одна жизнь в Skyrim</h3>
-                    <p>Как начать играть заново и не заскучать через 10 часов.</p>
-                </a>
-                <a href="#" class="guide-card">
-                    <div class="guide-card__img" style="background: #4c1d95;"><span class="badge">Гайды</span></div>
-                    <h3>Уютный Minecraft</h3>
-                    <p>Подборка модов для расслабляющей игры и красивого строительства.</p>
-                </a>
+            <div class="guides-grid" id="homeGuides">
+                <div class="guides-empty"><p>Загружаем гайды…</p></div>
             </div>
         </section>
 
@@ -214,6 +204,52 @@
         </section>
 
         </div><!-- /#homeView -->
+
+        <!-- СТРАНИЦА: ВСЕ ГАЙДЫ (#guides) -->
+        <section class="my-works-page container hidden" id="guidesView">
+            <div class="breadcrumbs">
+                <a href="#home">Главная</a> / <span class="current">Гайды</span>
+            </div>
+            <div class="my-works-page__header">
+                <div>
+                    <h1>Гайды</h1>
+                    <p>Инструкции, подборки и советы от игроков и авторов модов.</p>
+                </div>
+                <button type="button" class="btn btn--primary" data-write-guide>Написать гайд</button>
+            </div>
+            <div class="guides-toolbar">
+                <input type="search" id="guidesSearch" placeholder="Найти гайд по названию, автору или игре" autocomplete="off">
+                <select id="guidesGame"></select>
+            </div>
+            <p class="guides-status" id="guidesStatus"></p>
+            <div class="guides-grid" id="guidesGrid"></div>
+            <button type="button" class="btn btn--outline guides-more hidden" id="guidesMore">Показать ещё</button>
+        </section>
+
+        <!-- СТРАНИЦА: МОИ РУКОВОДСТВА (#my-guides) -->
+        <section class="my-works-page container hidden" id="myGuidesView">
+            <div class="breadcrumbs">
+                <a href="#home">Главная</a> / <span class="current">Мои руководства</span>
+            </div>
+            <div class="my-works-page__header">
+                <div>
+                    <h1>Мои руководства</h1>
+                    <p id="myGuidesSubtitle">Все гайды, которые ты написал: черновики и опубликованные.</p>
+                </div>
+                <button type="button" class="btn btn--primary" data-write-guide>Написать гайд</button>
+            </div>
+            <div class="my-works-state" id="myGuidesStatus">Загружаем…</div>
+            <button type="button" class="btn btn--primary my-works-login hidden" id="myGuidesLogin">Войти</button>
+            <div class="my-guides-list" id="myGuidesList"></div>
+        </section>
+
+        <!-- СТРАНИЦА: ГАЙД (#guide/<id>) -->
+        <section class="guide-page container hidden" id="guideView">
+            <div class="breadcrumbs">
+                <a href="#home">Главная</a> / <a href="#guides">Гайды</a> / <span class="current" id="guideCrumb">Гайд</span>
+            </div>
+            <article class="guide-article" id="guideArticle"></article>
+        </section>
 
         <!-- СТРАНИЦА: МОИ РАБОТЫ (#my-works) -->
         <section class="my-works-page container hidden" id="myWorksView">
@@ -592,6 +628,89 @@
         </div>
     </div>
 </div>
+
+    <!-- МОДАЛКА: НАПИСАТЬ / РЕДАКТИРОВАТЬ ГАЙД -->
+    <div class="modal" id="guideEditorModal" aria-hidden="true">
+        <div class="modal__overlay" data-close></div>
+        <div class="modal__box modal__box--lg">
+            <div class="modal__header">
+                <div class="modal__logo">
+                    <div class="logo-icon">M</div> MODY
+                </div>
+                <button class="modal__close" data-close>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <h2 class="modal__title" id="guideEditorTitle">Новый гайд</h2>
+            <p class="modal__subtitle">Расскажи, как поставить моды, собрать сборку или настроить игру. Черновик можно сохранить и опубликовать позже.</p>
+
+            <form class="modal__form" id="guideForm">
+                <div class="form-group">
+                    <label>Название</label>
+                    <input type="text" id="guideTitle" maxlength="120" required placeholder="Например: Как поставить HD-текстуры в Skyrim">
+                </div>
+
+                <div class="form-group">
+                    <label>Краткое описание</label>
+                    <textarea id="guideSummary" rows="2" maxlength="300" placeholder="Одно-два предложения о том, что в гайде"></textarea>
+                    <span class="form-hint">Показывается на карточке гайда. До 300 символов.</span>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Игра</label>
+                        <select class="select-custom" id="guideGame"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Обложка <span class="form-hint">(необязательно)</span></label>
+                        <div class="guide-cover-field">
+                            <div class="guide-cover-preview" id="guideCoverPreview"></div>
+                            <label class="btn btn--outline avatar-editor__btn">
+                                Выбрать
+                                <input type="file" id="guideCoverInput" accept="image/png,image/jpeg,image/webp" hidden>
+                            </label>
+                            <button type="button" class="btn btn--outline avatar-editor__btn hidden" id="guideCoverRemove">Убрать</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <div class="md-head">
+                        <label>Текст гайда</label>
+                        <div class="md-tabs">
+                            <button type="button" class="md-tab is-active" data-guide-tab="write">Текст</button>
+                            <button type="button" class="md-tab" data-guide-tab="preview">Предпросмотр</button>
+                        </div>
+                    </div>
+                    <div id="guideWritePane">
+                        <div class="md-toolbar">
+                            <button type="button" data-md="bold" title="Жирный"><b>B</b></button>
+                            <button type="button" data-md="italic" title="Курсив"><i>I</i></button>
+                            <button type="button" data-md="h2" title="Заголовок">H2</button>
+                            <button type="button" data-md="h3" title="Подзаголовок">H3</button>
+                            <button type="button" data-md="ul" title="Маркированный список">• Список</button>
+                            <button type="button" data-md="ol" title="Нумерованный список">1. Список</button>
+                            <button type="button" data-md="quote" title="Цитата">Цитата</button>
+                            <button type="button" data-md="link" title="Ссылка">Ссылка</button>
+                            <button type="button" data-md="code" title="Код">Код</button>
+                        </div>
+                        <textarea id="guideBody" rows="14" maxlength="20000" placeholder="Пиши здесь. Заголовок: # Название, список: - пункт, жирный: **текст**, ссылка: [текст](https://...)"></textarea>
+                    </div>
+                    <div class="guide-preview hidden" id="guidePreview"></div>
+                    <span class="form-hint">Разметка: # заголовок, ## подзаголовок, - список, 1. нумерация, &gt; цитата, **жирный**, *курсив*, `код`. Для публикации нужно хотя бы 100 символов.</span>
+                </div>
+
+                <p class="form-message hidden" id="guideMessage" role="alert"></p>
+
+                <div class="modal__actions guide-actions-row">
+                    <button type="button" class="btn btn--outline btn--danger hidden" id="guideDeleteBtn">Удалить</button>
+                    <button type="submit" class="btn btn--outline" id="guideSaveAlt" data-status="draft">Сохранить черновик</button>
+                    <button type="submit" class="btn btn--primary" id="guideSaveMain" data-status="published">Опубликовать</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- МОДАЛКА: РЕДАКТИРОВАНИЕ МОДА -->
     <div class="modal" id="editModModal" aria-hidden="true">
