@@ -493,6 +493,7 @@ function initAuth() {
         }
 
         renderReviewsIfOpen();
+        if (settingsModal?.classList.contains('is-open')) fillSettings(); // например, пришло подтверждение смены почты
     });
 }
 
@@ -649,6 +650,20 @@ function fillSettings() {
     if (name) name.textContent = currentUsername();
     if (email) email.textContent = currentUser.email || '';
     document.getElementById('avatarRemove')?.classList.toggle('hidden', !currentAvatarUrl);
+
+    // Ник: подставляем текущий, но не перебиваем то, что человек сейчас печатает
+    const nick = document.getElementById('newNickname');
+    if (nick && document.activeElement !== nick) nick.value = currentUsername();
+
+    // Почта: текущая и (если есть) ожидающая подтверждения
+    const currentEmail = document.getElementById('settingsEmailCurrent');
+    if (currentEmail) currentEmail.textContent = currentUser.email || '';
+    const pending = document.getElementById('settingsPendingEmail');
+    if (pending) {
+        const pendingEmail = currentUser.new_email;
+        pending.textContent = pendingEmail ? `Ожидает подтверждения: ${pendingEmail}. Открой письмо и перейди по ссылке.` : '';
+        pending.classList.toggle('hidden', !pendingEmail);
+    }
 }
 
 function openSettings() {
@@ -660,11 +675,10 @@ function openSettings() {
 }
 
 function resetSettingsForms() {
-    document.getElementById('passwordForm')?.reset();
-    document.querySelectorAll('#passwordForm .password-wrapper input').forEach(input => { input.type = 'password'; });
-    document.querySelectorAll('#passwordForm .toggle-password').forEach(btn => { btn.style.color = ''; });
-    setFormMessage('avatarMessage', '');
-    setFormMessage('passwordMessage', '');
+    ['passwordForm', 'emailForm', 'nicknameForm'].forEach(id => document.getElementById(id)?.reset());
+    document.querySelectorAll('.settings-section .password-wrapper input').forEach(input => { input.type = 'password'; });
+    document.querySelectorAll('.settings-section .toggle-password').forEach(btn => { btn.style.color = ''; });
+    ['avatarMessage', 'nicknameMessage', 'emailMessage', 'passwordMessage'].forEach(id => setFormMessage(id, ''));
 }
 
 // Обрезаем фото до квадрата по центру и сжимаем в JPEG 256×256
@@ -835,6 +849,158 @@ document.getElementById('passwordForm')?.addEventListener('submit', async (e) =>
     } catch (err) {
         console.error('Ошибка смены пароля:', err);
         setFormMessage('passwordMessage', 'Не получилось сменить пароль. Попробуй ещё раз чуть позже.');
+    } finally {
+        setButtonBusy(submitBtn, false);
+    }
+});
+
+// Новый ник → обновляем всё, что показано на странице (в базе авторов в модах и гайдах обновляет триггер)
+function applyNewUsername(name) {
+    if (currentProfile) currentProfile.username = name;
+    // Имя в данных аккаунта тоже обновляем, чтобы оно совпадало везде (если не получится — не страшно)
+    supabase?.auth.updateUser({ data: { username: name } }).catch(() => {});
+
+    updateAuthUI();
+    fillSettings();
+
+    modsCache.forEach(mod => { if (mod.userId === currentUser.id) mod.author = name; });
+    document.querySelectorAll('.mod-card').forEach(card => {
+        const mod = modsCache.get(card.dataset.id);
+        const author = card.querySelector('.author');
+        if (mod && author && mod.userId === currentUser.id) author.textContent = name;
+    });
+    if (currentMod && currentMod.userId === currentUser.id) {
+        currentMod.author = name;
+        setTextById('widgetAuthor', name);
+        const detailAuthor = document.getElementById('detailAuthor');
+        if (detailAuthor) detailAuthor.textContent = name;
+        const avatar = document.querySelector('.author-avatar');
+        if (avatar) avatar.textContent = getInitials(name);
+    }
+    resetReviewsTab();   // отзывы подтянутся заново с новым ником
+    invalidateGuides();  // и гайды тоже
+}
+
+document.getElementById('nicknameForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setFormMessage('nicknameMessage', '');
+    if (!supabase || !currentUser) return;
+
+    const next = document.getElementById('newNickname').value.trim();
+    const current = currentUsername();
+
+    if (!USERNAME_RE.test(next)) {
+        setFormMessage('nicknameMessage', 'Ник: от 3 до 20 символов — буквы, цифры, «_» или «-».');
+        return;
+    }
+    if (next === current) {
+        setFormMessage('nicknameMessage', 'Это твой текущий ник. Введи новый.');
+        return;
+    }
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Сохраняем…');
+    try {
+        // Свободен ли ник (смена только регистра своего ника допустима без проверки)
+        if (next.toLowerCase() !== current.toLowerCase()) {
+            const { data: free, error: freeError } = await supabase.rpc('username_available', { name: next });
+            if (freeError) throw freeError;
+            if (!free) {
+                setFormMessage('nicknameMessage', 'Этот никнейм уже занят.');
+                return;
+            }
+        }
+
+        const { data, error } = await supabase
+            .from('profiles')
+            .update({ username: next })
+            .eq('id', currentUser.id)
+            .select('username');
+        if (error) throw error;
+        if (!data || data.length === 0) throw new Error('нет прав на изменение профиля — войди заново');
+
+        applyNewUsername(next);
+        setFormMessage('nicknameMessage', 'Ник изменён.', 'info');
+    } catch (err) {
+        console.error('Ошибка смены ника:', err);
+        setFormMessage('nicknameMessage', err?.code === '23505'
+            ? 'Этот никнейм уже занят.'
+            : `Не удалось сменить ник: ${err.message || err}`);
+    } finally {
+        setButtonBusy(submitBtn, false);
+    }
+});
+
+function emailChangeErrorText(error) {
+    const text = String(error?.message || '').toLowerCase();
+    switch (error?.code) {
+        case 'email_exists':
+        case 'user_already_exists':
+            return 'Эта почта уже используется другим аккаунтом.';
+        case 'over_email_send_rate_limit':
+        case 'over_request_rate_limit':
+            return 'Слишком много писем за короткое время. Подожди немного и попробуй снова.';
+        case 'email_address_invalid':
+            return 'Эта почта не подходит. Проверь адрес.';
+        case 'email_address_not_authorized':
+            return 'На этот адрес сейчас нельзя отправить письмо. Попробуй другую почту.';
+        default:
+            if (text.includes('sending')) return 'Не удалось отправить письмо с подтверждением. Попробуй чуть позже.';
+            return authErrorText(error);
+    }
+}
+
+document.getElementById('emailForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setFormMessage('emailMessage', '');
+    if (!supabase || !currentUser) return;
+
+    const next = document.getElementById('newEmail').value.trim();
+    const password = document.getElementById('emailPassword').value;
+
+    if (next.toLowerCase() === (currentUser.email || '').toLowerCase()) {
+        setFormMessage('emailMessage', 'Это твоя текущая почта. Введи новую.');
+        return;
+    }
+    if (currentUser.new_email && next.toLowerCase() === currentUser.new_email.toLowerCase()) {
+        setFormMessage('emailMessage', 'Письмо на этот адрес уже отправлено. Проверь почту (и папку «Спам»).', 'info');
+        return;
+    }
+
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    setButtonBusy(submitBtn, true, 'Отправляем…');
+    try {
+        // Подтверждаем, что это хозяин аккаунта
+        const { error: checkError } = await supabase.auth.signInWithPassword({ email: currentUser.email, password });
+        if (checkError) {
+            setFormMessage('emailMessage', checkError.code === 'invalid_credentials' ? 'Пароль указан неверно.' : authErrorText(checkError));
+            return;
+        }
+
+        const { data, error } = await supabase.auth.updateUser(
+            { email: next },
+            { emailRedirectTo: `${location.origin}${location.pathname}` }
+        );
+        if (error) {
+            setFormMessage('emailMessage', emailChangeErrorText(error));
+            return;
+        }
+
+        e.target.reset();
+        if (data?.user?.email && data.user.email.toLowerCase() === next.toLowerCase()) {
+            setFormMessage('emailMessage', 'Почта изменена. Теперь входи с новым адресом.', 'info');
+        } else {
+            setFormMessage('emailMessage',
+                `Мы отправили письмо со ссылкой подтверждения на ${next}. Возможно, подтверждение понадобится и на старой почте. ` +
+                'Пока смена не подтверждена, для входа работает старая почта.', 'info');
+        }
+        if (data?.user) {
+            currentUser = data.user;
+            fillSettings();
+        }
+    } catch (err) {
+        console.error('Ошибка смены почты:', err);
+        setFormMessage('emailMessage', 'Не получилось сменить почту. Попробуй ещё раз чуть позже.');
     } finally {
         setButtonBusy(submitBtn, false);
     }

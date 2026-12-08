@@ -1,10 +1,11 @@
-/* 
-   АККАУНТЫ
-*/
+/* ==========================================================================
+   АККАУНТЫ: кнопка профиля, меню пользователя, сообщения в формах
+   ========================================================================== */
 .header__actions {
     position: relative;
 }
 
+/* После входа в кнопке профиля показываются инициалы */
 .profile-btn.is-logged-in {
     font-size: 13px;
     font-weight: 700;
@@ -72,7 +73,9 @@
 }
 
 
-/* НАСТРОЙКИ ПРОФИЛЯ*/
+/* ==========================================================================
+   НАСТРОЙКИ ПРОФИЛЯ
+   ========================================================================== */
 .profile-btn { overflow: hidden; }
 .profile-btn img {
     display: block;
@@ -255,4 +258,27 @@
 @media (max-width: 480px) {
     .avatar-editor { align-items: flex-start; }
     .avatar--lg { width: 60px; height: 60px; font-size: 18px; }
+}
+
+/* Смена почты: текущий адрес и ожидающее подтверждения */
+.settings-current {
+    margin-bottom: 10px;
+    font-size: 14px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+.settings-current b {
+    color: var(--text-main);
+    font-weight: 600;
+}
+.settings-pending {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border: 1px solid rgba(245, 183, 61, 0.35);
+    border-radius: var(--radius-sm);
+    background-color: rgba(245, 183, 61, 0.1);
+    color: #F5B73D;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
 }
