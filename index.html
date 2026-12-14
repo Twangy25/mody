@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="css/components/my-works.css">
     <link rel="stylesheet" href="css/components/reviews.css">
     <link rel="stylesheet" href="css/components/guides.css">
+    <link rel="stylesheet" href="css/components/favorites.css">
     <link rel="stylesheet" href="css/components/responsive.css">
 </head>
 <body>
@@ -249,6 +250,23 @@
                 <a href="#home">Главная</a> / <a href="#guides">Гайды</a> / <span class="current" id="guideCrumb">Гайд</span>
             </div>
             <article class="guide-article" id="guideArticle"></article>
+        </section>
+
+        <!-- СТРАНИЦА: ИЗБРАННОЕ (#favorites) -->
+        <section class="my-works-page container hidden" id="favoritesView">
+            <div class="breadcrumbs">
+                <a href="#home">Главная</a> / <span class="current">Избранное</span>
+            </div>
+            <div class="my-works-page__header">
+                <div>
+                    <h1>Избранное</h1>
+                    <p id="favoritesSubtitle">Моды, которые ты сохранил, чтобы вернуться к ним позже.</p>
+                </div>
+            </div>
+            <div class="my-works-state" id="favoritesStatus">Загружаем…</div>
+            <button type="button" class="btn btn--primary my-works-login hidden" id="favoritesLogin">Войти</button>
+            <a href="#catalog" class="btn btn--primary my-works-login hidden" id="favoritesCatalog">Перейти в каталог</a>
+            <div class="my-works-grid" id="favoritesGrid"></div>
         </section>
 
         <!-- СТРАНИЦА: МОИ РАБОТЫ (#my-works) -->
@@ -542,6 +560,7 @@
                         Скачать мод
                     </button>
                     <p class="download-hint">Файл загружен пользователем и не проверялся антивирусом</p>
+                    <button type="button" class="btn btn--outline w-100 hidden" id="favoriteModBtn">☆ В избранное</button>
                     <button type="button" class="btn btn--outline w-100 hidden" id="editModBtn">Редактировать мод</button>
                 </div>
             </div>

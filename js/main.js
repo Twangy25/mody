@@ -413,6 +413,7 @@ function buildUserMenu() {
         <div class="user-menu__email"></div>
         <button type="button" class="user-menu__item user-menu__mine">Мои работы</button>
         <button type="button" class="user-menu__item user-menu__guides">Мои руководства</button>
+        <button type="button" class="user-menu__item user-menu__favorites">Избранное</button>
         <button type="button" class="user-menu__item user-menu__settings">Настройки</button>
         <button type="button" class="user-menu__logout">Выйти</button>
     `;
@@ -420,6 +421,7 @@ function buildUserMenu() {
     userMenu.querySelector('.user-menu__logout').addEventListener('click', logout);
     userMenu.querySelector('.user-menu__mine').addEventListener('click', openMyWorks);
     userMenu.querySelector('.user-menu__guides').addEventListener('click', openMyGuides);
+    userMenu.querySelector('.user-menu__favorites').addEventListener('click', openFavorites);
     userMenu.querySelector('.user-menu__settings').addEventListener('click', openSettings);
 }
 
@@ -480,16 +482,25 @@ function initAuth() {
         if (currentUser && currentProfile?.id !== currentUser.id) setTimeout(loadProfile, 0);
 
         // Страницы «Мои работы» и «Мои руководства» следят за входом и выходом
-        const onProtected = location.hash === '#my-works' || location.hash === '#my-guides';
+        const onProtected = ['#my-works', '#my-guides', '#favorites'].includes(location.hash);
         const userChanged = firstCall || previousId !== currentUser?.id;
         if (onProtected) {
             if (!currentUser && !firstCall) location.hash = '#home';   // вышел — уходим с этой страницы
             else if (userChanged) {
                 if (location.hash === '#my-works') renderMyWorks();
+                else if (location.hash === '#favorites') renderFavorites();
                 else renderMyGuides();
             }
         } else if (location.hash.startsWith('#guide/') && userChanged) {
             renderGuideReader(decodeURIComponent(location.hash.slice(7))); // черновики видны только автору
+        }
+
+        // Избранное: после входа загружаем, после выхода очищаем
+        if (!currentUser) {
+            favoriteIds.clear();
+            paintFavorites();
+        } else if (firstCall || previousId !== currentUser.id) {
+            setTimeout(loadFavorites, 0);
         }
 
         renderReviewsIfOpen();
@@ -1159,18 +1170,19 @@ function parseRoute() {
     if (hash === '#my-works') return { view: 'myworks' };
     if (hash === '#guides') return { view: 'guides' };
     if (hash === '#my-guides') return { view: 'myguides' };
+    if (hash === '#favorites') return { view: 'favorites' };
     if (hash.startsWith('#guide/')) return { view: 'guide', id: decodeURIComponent(hash.slice(7)) };
     return { view: 'home', hash };
 }
 
 function route(isInitial = false) {
     const current = parseRoute();
-    const views = { home: homeView, games: gamesView, myworks: myWorksView, guides: guidesView, myguides: myGuidesView, guide: guideView };
+    const views = { home: homeView, games: gamesView, myworks: myWorksView, guides: guidesView, myguides: myGuidesView, guide: guideView, favorites: favoritesView };
     Object.entries(views).forEach(([name, el]) => el?.classList.toggle('hidden', name !== current.view));
 
     const titles = {
         games: 'Все игры — MODY', myworks: 'Мои работы — MODY', guides: 'Гайды — MODY',
-        myguides: 'Мои руководства — MODY', guide: 'Гайд — MODY'
+        myguides: 'Мои руководства — MODY', guide: 'Гайд — MODY', favorites: 'Избранное — MODY'
     };
     document.title = titles[current.view] || HOME_TITLE;
 
@@ -1180,6 +1192,7 @@ function route(isInitial = false) {
         else if (current.view === 'guides') renderGuidesPage();
         else if (current.view === 'myguides') renderMyGuides();
         else if (current.view === 'guide') renderGuideReader(current.id);
+        else if (current.view === 'favorites') renderFavorites();
     } else if (current.hash === '#catalog') {
         document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
     } else if (!isInitial) {
@@ -1650,7 +1663,7 @@ function createModCard(mod) {
         <article class="mod-card" data-id="${id}" style="cursor: pointer;">
             <div class="mod-card__img" style="background: ${bg};">
                 <span class="badge badge--accent">НОВИНКА</span>
-                <button class="bookmark" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg></button>
+                <button class="bookmark" type="button" aria-label="В избранное" title="В избранное"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg></button>
             </div>
             <div class="mod-card__content">
                 <div class="mod-card__top">
@@ -1756,6 +1769,7 @@ async function renderSavedMods() {
         [...mods].reverse().forEach(mod => {
             modsGrid.insertAdjacentHTML('afterbegin', createModCard(mod));
         });
+        paintFavorites();
         showModsNotice('');
     } catch (err) {
         console.error('Ошибка загрузки модов:', err);
@@ -1853,18 +1867,16 @@ function fillDetailModal(modData) {
 
     setGallery(modData.images, gameGradient(modData.game));
     fillDetailExtras(modData);
+    renderFavoriteButton();
 }
 
 // Делегирование: клик по любой карточке в сетке
 function handleModGridClick(e) {
-    // Закладка не должна открывать мод
+    // Закладка не открывает мод, а ставит / убирает избранное
     const bookmark = e.target.closest('.bookmark');
     if (bookmark) {
         e.stopPropagation();
-        const active = bookmark.dataset.active === '1';
-        bookmark.dataset.active = active ? '' : '1';
-        bookmark.style.color = active ? '' : 'var(--accent)';
-        bookmark.querySelector('path')?.setAttribute('fill', active ? 'none' : 'currentColor');
+        toggleFavoriteFromCard(bookmark.closest('.mod-card'));
         return;
     }
 
@@ -1911,6 +1923,7 @@ function handleModGridClick(e) {
 
 modsGrid?.addEventListener('click', handleModGridClick);
 document.getElementById('myWorksGrid')?.addEventListener('click', handleModGridClick);
+document.getElementById('favoritesGrid')?.addEventListener('click', handleModGridClick);
 
 // ==========================================
 // СКАЧИВАНИЕ МОДА
@@ -2212,6 +2225,7 @@ async function renderMyWorks() {
             return;
         }
         myWorksGrid.innerHTML = mods.map(mod => createModCard(mod)).join('');
+        paintFavorites();
         myWorksStatus?.classList.add('hidden');
         if (myWorksSubtitle) {
             myWorksSubtitle.textContent = `Всего: ${mods.length} ${modsWord(mods.length)}. Нажми на мод, чтобы открыть его и отредактировать.`;
@@ -3287,6 +3301,182 @@ document.getElementById('guideDeleteBtn')?.addEventListener('click', async () =>
     select.innerHTML = '<option value="">Все игры</option>' +
         GAMES.map(g => `<option value="${escapeHtml(g.name)}">${escapeHtml(g.name)}</option>`).join('');
 })();
+
+// ==========================================
+// ИЗБРАННОЕ (закладки на модах, страница #favorites)
+// ==========================================
+// Закладку ставит вошедший пользователь; список избранного видит только он сам (правило в базе).
+
+const favoriteIds = new Set();   // id модов, которые у пользователя в избранном
+const favoriteBusy = new Set();  // id модов, по которым сейчас идёт запрос (защита от двойных кликов)
+const favoritesView = document.getElementById('favoritesView');
+const favoritesGrid = document.getElementById('favoritesGrid');
+let favoritesRequest = 0;
+
+// Раскрашиваем закладки на всех карточках и кнопку на странице мода по текущему списку избранного
+function paintFavorites() {
+    document.querySelectorAll('.mod-card').forEach(card => {
+        const button = card.querySelector('.bookmark');
+        if (!button) return;
+        const active = !!card.dataset.id && favoriteIds.has(card.dataset.id);
+        button.dataset.active = active ? '1' : '';
+        button.classList.toggle('is-active', active);
+        button.style.color = active ? 'var(--accent)' : '';
+        button.querySelector('path')?.setAttribute('fill', active ? 'currentColor' : 'none');
+        button.setAttribute('aria-pressed', String(active));
+        button.title = active ? 'Убрать из избранного' : 'В избранное';
+    });
+    renderFavoriteButton();
+}
+
+function renderFavoriteButton() {
+    const button = document.getElementById('favoriteModBtn');
+    if (!button) return;
+    const available = !!currentMod?.id;
+    button.classList.toggle('hidden', !available);
+    if (!available) return;
+    const active = favoriteIds.has(currentMod.id);
+    button.textContent = active ? '★ В избранном' : '☆ В избранное';
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+}
+
+// Загружаем избранное пользователя (после входа)
+async function loadFavorites() {
+    if (!supabase || !currentUser) return;
+    const userId = currentUser.id;
+    const { data, error } = await supabase.from('favorites').select('mod_id').eq('user_id', userId);
+    if (error || currentUser?.id !== userId) {
+        if (error) console.error('Не удалось загрузить избранное:', error);
+        return;
+    }
+    favoriteIds.clear();
+    data.forEach(row => favoriteIds.add(row.mod_id));
+    paintFavorites();
+}
+
+// Поставить или убрать закладку (сначала меняем на экране, потом сохраняем; при ошибке возвращаем как было)
+async function toggleFavorite(modId) {
+    if (!modId) return;
+    if (!supabase) {
+        alert('База данных не подключена: заполни js/config.js.');
+        return;
+    }
+    if (!currentUser) {
+        requireLogin('Войди, чтобы добавлять моды в избранное.');
+        return;
+    }
+    if (favoriteBusy.has(modId)) return;
+
+    const adding = !favoriteIds.has(modId);
+    favoriteBusy.add(modId);
+    if (adding) favoriteIds.add(modId); else favoriteIds.delete(modId);
+    paintFavorites();
+
+    try {
+        if (adding) {
+            const { error } = await supabase.from('favorites').insert({ mod_id: modId });
+            if (error && error.code !== '23505') throw error; // 23505 — уже в избранном, это не ошибка
+        } else {
+            const { error } = await supabase.from('favorites').delete().eq('mod_id', modId).eq('user_id', currentUser.id);
+            if (error) throw error;
+            if (location.hash === '#favorites') removeFavoriteCard(modId);
+        }
+    } catch (err) {
+        console.error('Ошибка избранного:', err);
+        if (adding) favoriteIds.delete(modId); else favoriteIds.add(modId);
+        paintFavorites();
+        if (location.hash === '#favorites') renderFavorites();
+        alert(`Не удалось обновить избранное: ${err.message || err}`);
+    } finally {
+        favoriteBusy.delete(modId);
+    }
+}
+
+function toggleFavoriteFromCard(card) {
+    const id = card?.dataset.id;
+    if (!id) {
+        alert('Эта карточка демонстрационная и не хранится в базе, её нельзя добавить в избранное.');
+        return;
+    }
+    toggleFavorite(id);
+}
+
+// Убрали мод из избранного на странице «Избранное» — карточка исчезает сразу
+function removeFavoriteCard(modId) {
+    if (!favoritesGrid) return;
+    [...favoritesGrid.querySelectorAll('.mod-card')].filter(c => c.dataset.id === modId).forEach(c => c.remove());
+    const left = favoritesGrid.querySelectorAll('.mod-card').length;
+    if (left === 0) renderFavorites();
+    else setFavoritesSubtitle(left);
+}
+
+function setFavoritesSubtitle(count) {
+    const sub = document.getElementById('favoritesSubtitle');
+    if (sub) sub.textContent = count ? `Всего: ${count} ${modsWord(count)}. Нажми на закладку, чтобы убрать мод из избранного.` : 'Моды, которые ты сохранил, чтобы вернуться к ним позже.';
+}
+
+function setFavoritesState(text, { showLogin = false, showCatalog = false } = {}) {
+    favoritesGrid?.replaceChildren();
+    const status = document.getElementById('favoritesStatus');
+    if (status) {
+        status.textContent = text;
+        status.classList.toggle('hidden', !text);
+    }
+    document.getElementById('favoritesLogin')?.classList.toggle('hidden', !showLogin);
+    document.getElementById('favoritesCatalog')?.classList.toggle('hidden', !showCatalog);
+    setFavoritesSubtitle(0);
+}
+
+async function renderFavorites() {
+    if (!favoritesGrid) return;
+
+    if (!supabase) { setFavoritesState('База данных не подключена: заполни js/config.js.'); return; }
+    if (!authReady) { setFavoritesState('Загружаем…'); return; }
+    if (!currentUser) { setFavoritesState('Войди в аккаунт, чтобы увидеть избранное.', { showLogin: true }); return; }
+
+    const requestId = ++favoritesRequest;
+    setFavoritesState('Загружаем избранное…');
+    try {
+        const { data, error } = await supabase
+            .from('favorites')
+            .select('created_at, mods(*)')
+            .eq('user_id', currentUser.id)
+            .order('created_at', { ascending: false });
+        if (error) throw error;
+        if (requestId !== favoritesRequest) return;
+
+        const mods = data.map(row => row.mods).filter(Boolean).map(rowToMod);
+        mods.forEach(mod => {
+            modsCache.set(mod.id, mod);
+            favoriteIds.add(mod.id);
+        });
+
+        if (!mods.length) {
+            setFavoritesState('В избранном пока пусто. Нажми на закладку на карточке мода, чтобы сохранить его здесь.', { showCatalog: true });
+            return;
+        }
+        favoritesGrid.innerHTML = mods.map(mod => createModCard(mod)).join('');
+        document.getElementById('favoritesStatus')?.classList.add('hidden');
+        document.getElementById('favoritesLogin')?.classList.add('hidden');
+        document.getElementById('favoritesCatalog')?.classList.add('hidden');
+        setFavoritesSubtitle(mods.length);
+        paintFavorites();
+    } catch (err) {
+        if (requestId !== favoritesRequest) return;
+        console.error('Ошибка загрузки избранного:', err);
+        setFavoritesState('Не удалось загрузить избранное. Обнови страницу или попробуй позже.');
+    }
+}
+
+function openFavorites() {
+    userMenu?.classList.add('hidden');
+    if (location.hash === '#favorites') route();
+    else location.hash = '#favorites';
+}
+
+document.getElementById('favoriteModBtn')?.addEventListener('click', () => toggleFavorite(currentMod?.id));
+document.getElementById('favoritesLogin')?.addEventListener('click', () => requireLogin('Войди, чтобы увидеть избранное.'));
 
 // ==========================================
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
