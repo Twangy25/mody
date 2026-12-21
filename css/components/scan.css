@@ -1,0 +1,12 @@
+/* Статус проверки мода антивирусом (VirusTotal) */
+.js-download:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.download-hint { line-height: 1.5; }
+.download-hint a { color: var(--accent); text-decoration: underline; }
+.download-hint--clean    { color: var(--accent); }
+.download-hint--scanning { color: var(--text-muted); }
+.download-hint--flagged  { color: #e0b050; }
+.download-hint--infected,
+.download-hint--error    { color: #e06c6c; }
+
+.upload-scan-note { margin-top: 10px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }

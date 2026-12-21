@@ -1,0 +1,23 @@
+/* ==========================================================================
+   ИЗБРАННОЕ
+   ========================================================================== */
+
+/* Кнопка «В избранное» на странице мода */
+#favoriteModBtn {
+    margin-top: 12px;
+}
+#favoriteModBtn.is-active {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+/* Закладка на карточке мода */
+.bookmark {
+    transition: color 0.2s, transform 0.15s;
+}
+.bookmark:hover {
+    transform: scale(1.12);
+}
+.bookmark.is-active {
+    color: var(--accent);
+}

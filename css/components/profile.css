@@ -1,0 +1,245 @@
+/* ==========================================================================
+   СТРАНИЦА ПРОФИЛЯ  (#user/<ник>[/mods | /guides | /reviews | /favorites])
+   Раскладка как у профиля в Steam: шапка, основная колонка и меню разделов справа.
+   ========================================================================== */
+.profile-page {
+    padding-top: 40px;
+    padding-bottom: 80px;
+}
+.profile-page .breadcrumbs a { color: var(--text-muted); transition: color 0.2s; }
+.profile-page .breadcrumbs a:hover { color: var(--accent); }
+
+/* ---------- Шапка ---------- */
+.profile-hero {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr) 300px;
+    gap: 28px;
+    align-items: start;
+    margin-bottom: 28px;
+    padding: 24px;
+    background: linear-gradient(135deg, var(--bg-card) 0%, var(--bg-header) 60%, var(--bg-body) 100%);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.profile-avatar {
+    width: 200px;
+    height: 200px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border: 2px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font-size: 64px;
+    font-weight: 700;
+    box-shadow: 0 0 0 4px rgba(42, 191, 191, 0.12);
+}
+.profile-avatar .avatar-img { width: 100%; height: 100%; object-fit: cover; }
+
+.profile-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    font-size: 30px;
+    font-weight: 700;
+    word-break: break-word;
+}
+.profile-you {
+    padding: 2px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+}
+.profile-since { margin-top: 8px; color: var(--text-muted); font-size: 15px; }
+.profile-line  { margin-top: 4px; color: var(--text-muted); font-size: 14px; }
+
+.profile-hero__side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.profile-level {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: rgba(7, 30, 38, 0.6);
+    border-radius: var(--radius-sm);
+    font-size: 22px;
+    font-weight: 700;
+}
+.profile-level small { display: block; margin-top: 2px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.profile-level__badge {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 700;
+}
+
+/* ---------- Тело: основная колонка + меню разделов ---------- */
+.profile-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 28px;
+    align-items: start;
+}
+.profile-main { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+
+.profile-panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+.profile-panel__bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 20px;
+    background: linear-gradient(90deg, #167d80 0%, var(--accent) 100%);
+    color: #04242a;
+    font-weight: 700;
+}
+.profile-panel__bar span:last-child { font-weight: 600; font-size: 14px; }
+.profile-panel__body { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.profile-panel__links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px 14px;
+    padding: 0 20px 16px;
+    font-size: 14px;
+}
+.profile-panel__links a { color: var(--text-main); }
+.profile-panel__links a:hover { color: var(--accent); }
+.profile-panel__links i { color: var(--text-disabled); font-style: normal; }
+
+.profile-title { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+
+/* ---------- Строка активности (как «последний запуск» в Steam) ---------- */
+.profile-row {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 4px 16px;
+    padding: 12px;
+    background: var(--bg-body);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background 0.2s;
+}
+.profile-row:hover { background: rgba(26, 74, 92, 0.45); }
+.profile-row__cover {
+    grid-row: span 2;
+    height: 86px;
+    border-radius: 6px;
+    background-color: var(--bg-surface);
+}
+.profile-row__title { font-size: 16px; font-weight: 600; word-break: break-word; }
+.profile-row__meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    color: var(--text-muted);
+    font-size: 13px;
+    text-align: right;
+}
+.profile-row__main { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
+.profile-row__sub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    align-self: end;
+    padding: 8px 12px;
+    background: rgba(26, 74, 92, 0.35);
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+.profile-row__sub .stars { color: var(--accent); }
+
+/* ---------- Отзывы ---------- */
+.profile-review {
+    padding: 14px 16px;
+    background: var(--bg-body);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background 0.2s;
+}
+.profile-review:hover { background: rgba(26, 74, 92, 0.45); }
+.profile-review__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.profile-review__mod { font-weight: 600; }
+.profile-review__game { color: var(--text-muted); font-size: 13px; }
+.profile-review .stars { margin-left: auto; color: var(--accent); }
+.profile-review p { margin-top: 8px; color: var(--text-main); font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.profile-review__date { margin-top: 8px; color: var(--text-disabled); font-size: 12px; }
+
+/* ---------- Меню разделов справа ---------- */
+.profile-nav {
+    position: sticky;
+    top: 88px;
+    padding: 8px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.profile-nav__title { padding: 12px 12px 8px; color: var(--accent); font-size: 18px; font-weight: 600; }
+.profile-nav a {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font-size: 15px;
+    transition: background 0.2s, color 0.2s;
+}
+.profile-nav a:hover { background: rgba(26, 74, 92, 0.5); color: var(--accent); }
+.profile-nav a.active { background: var(--bg-surface); color: var(--accent); font-weight: 600; }
+.profile-nav a em { color: var(--text-muted); font-size: 15px; font-style: normal; }
+
+.profile-empty { padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 15px; }
+.profile-empty .btn { margin-top: 14px; }
+
+/* Ссылка на автора внутри окна мода и гайда */
+.author-link, a.guide-author__name { cursor: pointer; transition: color 0.2s; }
+.author-link:hover, a.guide-author__name:hover { color: var(--accent); text-decoration: underline; }
+a.guide-author__name { display: block; color: inherit; }
+
+/* ---------- Адаптив ---------- */
+@media (max-width: 1100px) {
+    .profile-hero { grid-template-columns: 160px minmax(0, 1fr); }
+    .profile-avatar { width: 160px; height: 160px; font-size: 52px; }
+    .profile-hero__side { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; }
+    .profile-hero__side .profile-level { flex: 1 1 220px; }
+}
+@media (max-width: 900px) {
+    .profile-body { grid-template-columns: minmax(0, 1fr); }
+    .profile-nav { order: -1; position: static; display: flex; flex-wrap: wrap; gap: 4px; }
+    .profile-nav__title { width: 100%; }
+    .profile-nav a { flex: 1 1 auto; gap: 8px; }
+}
+@media (max-width: 640px) {
+    .profile-page { padding-top: 28px; }
+    .profile-hero { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; padding: 18px; }
+    .profile-name { justify-content: center; font-size: 24px; }
+    .profile-row { grid-template-columns: minmax(0, 1fr); }
+    .profile-row__cover { grid-row: auto; height: 120px; }
+    .profile-row__meta { align-items: flex-start; text-align: left; }
+}
