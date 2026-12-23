@@ -1,0 +1,176 @@
+/* ==========================================================================
+   АДМИН-ПАНЕЛЬ  (#admin) — видна только админам
+   ========================================================================== */
+.admin-page { padding-top: 40px; padding-bottom: 80px; }
+.admin-page .breadcrumbs a { color: var(--text-muted); }
+.admin-page .breadcrumbs a:hover { color: var(--accent); }
+
+.admin-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 20px; }
+.admin-head h1 { font-size: 30px; }
+.admin-head p { color: var(--text-muted); font-size: 14px; }
+
+.admin-tabs {
+    display: flex;
+    gap: 28px;
+    margin-bottom: 20px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--border);
+    scrollbar-width: none;
+}
+.admin-tabs::-webkit-scrollbar { display: none; }
+.admin-tabs button {
+    flex: 0 0 auto;
+    padding: 14px 0;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+}
+.admin-tabs button:hover { color: var(--text-main); }
+.admin-tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+.admin-message {
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    background: rgba(42, 191, 191, 0.12);
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+    font-size: 14px;
+}
+.admin-message.is-error { background: rgba(224, 108, 108, 0.14); color: #e06c6c; }
+
+.admin-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.admin-chips button {
+    padding: 7px 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+}
+.admin-chips button:hover { color: var(--text-main); }
+.admin-chips button.active { border-color: var(--accent); color: var(--accent); }
+.admin-chips em { margin-left: 6px; font-style: normal; color: var(--text-disabled); }
+.admin-chips button.active em { color: var(--accent); }
+
+.admin-search {
+    width: 100%;
+    max-width: 360px;
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font: inherit;
+    font-size: 14px;
+}
+.admin-search:focus { outline: none; border-color: var(--accent); }
+
+.admin-list { display: flex; flex-direction: column; gap: 12px; }
+.admin-row {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: center;
+    padding: 14px 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.admin-row--user { grid-template-columns: 48px minmax(0, 1fr) auto; }
+.admin-row__thumb {
+    width: 88px;
+    height: 60px;
+    border-radius: 8px;
+    background: center / cover no-repeat var(--bg-surface);
+}
+.admin-row__avatar {
+    width: 48px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--bg-surface);
+    color: var(--accent);
+    font-weight: 700;
+}
+.admin-row__avatar .avatar-img { width: 100%; height: 100%; object-fit: cover; }
+.admin-row__main { min-width: 0; }
+.admin-row__title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 16px; font-weight: 600; }
+.admin-row__title a, .admin-row__title button {
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--text-main);
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.admin-row__title a:hover, .admin-row__title button:hover { color: var(--accent); }
+.admin-row__meta { margin-top: 4px; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.admin-row__meta a { color: var(--accent); }
+.admin-row__reason { margin-top: 6px; color: #e0b050; font-size: 13px; overflow-wrap: anywhere; }
+.admin-row__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+.admin-btn {
+    padding: 7px 14px;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+}
+.admin-btn:hover { border-color: var(--accent); color: var(--accent); }
+.admin-btn--ok { border-color: var(--accent); color: var(--accent); }
+.admin-btn--danger { border-color: rgba(224, 108, 108, 0.5); color: #e06c6c; }
+.admin-btn--danger:hover { border-color: #e06c6c; color: #e06c6c; }
+
+.admin-badge {
+    padding: 2px 9px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+}
+.admin-badge--clean { background: rgba(42, 191, 191, 0.15); color: var(--accent); }
+.admin-badge--flagged { background: rgba(224, 176, 80, 0.15); color: #e0b050; }
+.admin-badge--infected, .admin-badge--error, .admin-badge--banned { background: rgba(224, 108, 108, 0.15); color: #e06c6c; }
+
+.admin-log { display: flex; flex-direction: column; gap: 8px; }
+.admin-log__row {
+    display: grid;
+    grid-template-columns: 150px 200px minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+}
+.admin-log__row span:first-child { color: var(--text-disabled); }
+.admin-log__row em { color: var(--text-muted); font-style: normal; }
+
+.admin-empty { padding: 36px 16px; text-align: center; color: var(--text-muted); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); }
+
+@media (max-width: 720px) {
+    .admin-row, .admin-row--user { grid-template-columns: 64px minmax(0, 1fr); }
+    .admin-row__thumb { width: 64px; height: 48px; }
+    .admin-row__actions { grid-column: 1 / -1; justify-content: flex-start; }
+    .admin-log__row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

@@ -114,6 +114,8 @@ function rowToMod(row) {
         ratingAvg: Number(row.rating_avg) || 0,
         ratingCount: Number(row.rating_count) || 0,
         images: Array.isArray(row.images) ? row.images : [],
+        banned: row.banned === true,
+        banReason: row.ban_reason || '',
         scanStatus: row.scan_status || 'clean',
         scanDetections: row.scan_detections ?? null,
         scanEngines: row.scan_engines ?? null,
@@ -421,6 +423,7 @@ function buildUserMenu() {
         <button type="button" class="user-menu__item user-menu__mine">Мои работы</button>
         <button type="button" class="user-menu__item user-menu__guides">Мои руководства</button>
         <button type="button" class="user-menu__item user-menu__favorites">Избранное</button>
+        <button type="button" class="user-menu__item user-menu__admin hidden">Админ-панель</button>
         <button type="button" class="user-menu__item user-menu__settings">Настройки</button>
         <button type="button" class="user-menu__logout">Выйти</button>
     `;
@@ -431,6 +434,13 @@ function buildUserMenu() {
     userMenu.querySelector('.user-menu__guides').addEventListener('click', openMyGuides);
     userMenu.querySelector('.user-menu__favorites').addEventListener('click', openFavorites);
     userMenu.querySelector('.user-menu__settings').addEventListener('click', openSettings);
+    const adminItem = userMenu.querySelector('.user-menu__admin');
+    adminItem.classList.toggle('hidden', !isAdmin);
+    adminItem.addEventListener('click', () => {
+        userMenu.classList.add('hidden');
+        if (location.hash === '#admin') route();
+        else location.hash = '#admin';
+    });
 }
 
 function updateAuthUI() {
@@ -492,6 +502,11 @@ function initAuth() {
         // Страницы «Мои работы» и «Мои руководства» следят за входом и выходом
         const onProtected = ['#my-works', '#my-guides', '#favorites'].includes(location.hash);
         const userChanged = firstCall || previousId !== currentUser?.id;
+        if (userChanged) {
+            adminChecked = false;
+            isAdmin = false;
+            setTimeout(refreshAdminStatus, 0);
+        }
         if (onProtected) {
             if (!currentUser && !firstCall) location.hash = '#home';   // вышел — уходим с этой страницы
             else if (userChanged) {
@@ -692,6 +707,7 @@ function openSettings() {
     if (!currentUser) return;
     resetSettingsForms();
     fillSettings();
+    loadBannerForSettings();
     openModal(settingsModal);
 }
 
@@ -699,7 +715,7 @@ function resetSettingsForms() {
     ['passwordForm', 'emailForm', 'nicknameForm'].forEach(id => document.getElementById(id)?.reset());
     document.querySelectorAll('.settings-section .password-wrapper input').forEach(input => { input.type = 'password'; });
     document.querySelectorAll('.settings-section .toggle-password').forEach(btn => { btn.style.color = ''; });
-    ['avatarMessage', 'nicknameMessage', 'emailMessage', 'passwordMessage'].forEach(id => setFormMessage(id, ''));
+    ['avatarMessage', 'bannerMessage', 'nicknameMessage', 'emailMessage', 'passwordMessage'].forEach(id => setFormMessage(id, ''));
 }
 
 // Обрезаем фото до квадрата по центру и сжимаем в JPEG 256×256
@@ -823,6 +839,326 @@ document.getElementById('avatarInput')?.addEventListener('change', async (e) => 
     if (file) await setAvatar(file);
 });
 document.getElementById('avatarRemove')?.addEventListener('click', removeAvatar);
+
+
+// ---------- Фон профиля ----------
+
+// Хранится в бакете avatars (папка пользователя), ссылка лежит в profiles.banner_url
+
+
+
+const BANNER_WIDTH = 1600;
+
+const BANNER_HEIGHT = 400;
+
+let currentBannerUrl = '';
+
+let bannerBusy = false;
+
+
+
+// Обрезаем фото по центру до пропорций 4:1 и сжимаем в JPEG 1600×400
+
+function makeBannerBlob(file) {
+
+    return new Promise((resolve, reject) => {
+
+        const url = URL.createObjectURL(file);
+
+        const img = new Image();
+
+
+
+        img.onload = () => {
+
+            const ratio = BANNER_WIDTH / BANNER_HEIGHT;
+
+            let sw = img.width;
+
+            let sh = sw / ratio;
+
+            if (sh > img.height) {
+
+                sh = img.height;
+
+                sw = sh * ratio;
+
+            }
+
+            const sx = (img.width - sw) / 2;
+
+            const sy = (img.height - sh) / 2;
+
+
+
+            const canvas = document.createElement('canvas');
+
+            canvas.width = BANNER_WIDTH;
+
+            canvas.height = BANNER_HEIGHT;
+
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#0b1c24';
+
+            ctx.fillRect(0, 0, BANNER_WIDTH, BANNER_HEIGHT);
+
+            ctx.drawImage(img, sx, sy, sw, sh, 0, 0, BANNER_WIDTH, BANNER_HEIGHT);
+
+
+
+            URL.revokeObjectURL(url);
+
+            canvas.toBlob(
+
+                blob => (blob ? resolve(blob) : reject(new Error('Не удалось обработать фото'))),
+
+                'image/jpeg',
+
+                0.85
+
+            );
+
+        };
+
+        img.onerror = () => {
+
+            URL.revokeObjectURL(url);
+
+            reject(new Error('Не удалось прочитать изображение'));
+
+        };
+
+        img.src = url;
+
+    });
+
+}
+
+
+
+function renderBannerPreview() {
+
+    const preview = document.getElementById('bannerPreview');
+
+    const remove = document.getElementById('bannerRemove');
+
+    if (preview) {
+
+        preview.style.backgroundImage = currentBannerUrl ? `url('${currentBannerUrl}')` : '';
+
+        preview.classList.toggle('is-empty', !currentBannerUrl);
+
+    }
+
+    remove?.classList.toggle('hidden', !currentBannerUrl);
+
+}
+
+
+
+// Баннер не входит в данные, которые мы загружаем при входе, поэтому спрашиваем его при открытии настроек
+
+async function loadBannerForSettings() {
+
+    currentBannerUrl = '';
+
+    renderBannerPreview();
+
+    if (!supabase || !currentUser) return;
+
+    try {
+
+        const { data, error } = await supabase.from('profiles').select('banner_url').eq('id', currentUser.id).maybeSingle();
+
+        if (!error && isSafeAvatarUrl(data?.banner_url)) currentBannerUrl = data.banner_url;
+
+    } catch { /* колонки может ещё не быть: тогда фон просто не задан */ }
+
+    renderBannerPreview();
+
+}
+
+
+
+async function saveBannerUrl(url) {
+
+    const { data, error } = await supabase
+
+        .from('profiles')
+
+        .update({ banner_url: url })
+
+        .eq('id', currentUser.id)
+
+        .select('banner_url');
+
+    if (error) {
+
+        if (/banner_url|column|permission/i.test(error.message || '')) {
+
+            throw new Error('в базе нет поля для фона. Запусти supabase-banner.sql в SQL Editor');
+
+        }
+
+        throw error;
+
+    }
+
+    if (!data || data.length === 0) throw new Error('профиль не найден или нет прав на его изменение');
+
+}
+
+
+
+// После смены фона страницу профиля нужно загрузить заново
+
+function refreshProfileAfterBannerChange() {
+
+    profileState.key = '';
+
+    profileState.data = null;
+
+    if (location.hash.startsWith('#user/')) renderProfileFromHash();
+
+}
+
+
+
+async function setBanner(file) {
+
+    if (!supabase || !currentUser || bannerBusy) return;
+
+    setFormMessage('bannerMessage', '');
+
+
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+
+        setFormMessage('bannerMessage', 'Подходят только PNG, JPG и WEBP.');
+
+        return;
+
+    }
+
+    if (file.size > MAX_AVATAR_SOURCE) {
+
+        setFormMessage('bannerMessage', 'Фото больше 10 МБ. Выбери поменьше.');
+
+        return;
+
+    }
+
+
+
+    bannerBusy = true;
+
+    setFormMessage('bannerMessage', 'Загружаем фон…', 'info');
+
+    try {
+
+        const blob = await makeBannerBlob(file);
+
+        const path = `${currentUser.id}/banner-${Date.now()}.jpg`;
+
+        const { error: uploadError } = await supabase.storage
+
+            .from(AVATARS_BUCKET)
+
+            .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+
+        if (uploadError) throw uploadError;
+
+
+
+        const url = supabase.storage.from(AVATARS_BUCKET).getPublicUrl(path).data.publicUrl;
+
+        await saveBannerUrl(url);
+
+
+
+        const oldPath = avatarPathFromUrl(currentBannerUrl);
+
+        currentBannerUrl = url;
+
+        renderBannerPreview();
+
+        setFormMessage('bannerMessage', 'Фон обновлён.', 'info');
+
+        refreshProfileAfterBannerChange();
+
+
+
+        if (oldPath) supabase.storage.from(AVATARS_BUCKET).remove([oldPath]).catch(() => {});
+
+    } catch (err) {
+
+        console.error('Ошибка загрузки фона:', err);
+
+        setFormMessage('bannerMessage', `Не удалось загрузить фон: ${err.message || err}`);
+
+    } finally {
+
+        bannerBusy = false;
+
+    }
+
+}
+
+
+
+async function removeBanner() {
+
+    if (!supabase || !currentUser || bannerBusy || !currentBannerUrl) return;
+
+    bannerBusy = true;
+
+    setFormMessage('bannerMessage', '');
+
+    try {
+
+        const oldPath = avatarPathFromUrl(currentBannerUrl);
+
+        await saveBannerUrl(null);
+
+        currentBannerUrl = '';
+
+        renderBannerPreview();
+
+        setFormMessage('bannerMessage', 'Фон убран.', 'info');
+
+        refreshProfileAfterBannerChange();
+
+        if (oldPath) supabase.storage.from(AVATARS_BUCKET).remove([oldPath]).catch(() => {});
+
+    } catch (err) {
+
+        console.error('Ошибка удаления фона:', err);
+
+        setFormMessage('bannerMessage', `Не удалось убрать фон: ${err.message || err}`);
+
+    } finally {
+
+        bannerBusy = false;
+
+    }
+
+}
+
+
+
+document.getElementById('bannerInput')?.addEventListener('change', async (e) => {
+
+    const file = e.target.files[0];
+
+    e.target.value = '';
+
+    if (file) await setBanner(file);
+
+});
+
+document.getElementById('bannerRemove')?.addEventListener('click', removeBanner);
+
 
 // Смена пароля: сначала проверяем текущий пароль, потом ставим новый
 document.getElementById('passwordForm')?.addEventListener('submit', async (e) => {
@@ -1284,9 +1620,10 @@ function parseRoute() {
     if (hash === '#guides') return { view: 'guides' };
     if (hash === '#my-guides') return { view: 'myguides' };
     if (hash === '#favorites') return { view: 'favorites' };
+    if (hash === '#admin') return { view: 'admin' };
     if (hash.startsWith('#guide/')) return { view: 'guide', id: decodeURIComponent(hash.slice(7)) };
     if (hash.startsWith('#user/')) {
-        const [name, tab = 'overview'] = hash.slice(6).split('/');
+        const [name, tab = 'mods'] = hash.slice(6).split('/');
         let decoded = name;
         try { decoded = decodeURIComponent(name); } catch { /* оставляем как есть */ }
         if (decoded) return { view: 'profile', name: decoded, tab };
@@ -1296,12 +1633,12 @@ function parseRoute() {
 
 function route(isInitial = false) {
     const current = parseRoute();
-    const views = { home: homeView, games: gamesView, myworks: myWorksView, guides: guidesView, myguides: myGuidesView, guide: guideView, favorites: favoritesView, profile: document.getElementById('profileView') };
+    const views = { home: homeView, games: gamesView, myworks: myWorksView, guides: guidesView, myguides: myGuidesView, guide: guideView, favorites: favoritesView, profile: document.getElementById('profileView'), admin: document.getElementById('adminView') };
     Object.entries(views).forEach(([name, el]) => el?.classList.toggle('hidden', name !== current.view));
 
     const titles = {
         games: 'Все игры — MODY', myworks: 'Мои работы — MODY', guides: 'Гайды — MODY',
-        myguides: 'Мои руководства — MODY', guide: 'Гайд — MODY', favorites: 'Избранное — MODY'
+        myguides: 'Мои руководства — MODY', guide: 'Гайд — MODY', favorites: 'Избранное — MODY', admin: 'Админ-панель — MODY'
     };
     document.title = titles[current.view] || HOME_TITLE;
     if (current.view !== 'profile') profileState.key = ''; // при следующем заходе профиль загрузим заново
@@ -1314,6 +1651,7 @@ function route(isInitial = false) {
         else if (current.view === 'guide') renderGuideReader(current.id);
         else if (current.view === 'favorites') renderFavorites();
         else if (current.view === 'profile') renderProfile(current.name, current.tab);
+        else if (current.view === 'admin') renderAdmin();
     } else if (current.hash === '#catalog') {
         document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
     } else if (!isInitial) {
@@ -1866,7 +2204,9 @@ document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
         else (modsGrid?.closest('.section') || modsGrid)?.scrollIntoView({ behavior: 'smooth' });
     } catch (err) {
         console.error('Ошибка публикации мода:', err);
-        alert(`Не удалось опубликовать мод.\n\nПричина — ${err.message || err}`);
+        const blockedHint = /row-level security/i.test(String(err.message || err))
+            ? '\n\nЕсли аккаунт заблокирован администратором, загрузка модов для него закрыта.' : '';
+        alert(`Не удалось опубликовать мод.\n\nПричина — ${err.message || err}${blockedHint}`);
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
@@ -1890,7 +2230,7 @@ async function renderSavedMods() {
         const mods = await fetchMods();
         mods.forEach(mod => {
             modsCache.set(mod.id, mod);
-            catalogIds.add(mod.id);
+            if (!mod.banned) catalogIds.add(mod.id);
         });
         showModsNotice('');
     } catch (err) {
@@ -1929,6 +2269,7 @@ function setGallery(images, gradient) {
     if (!main || !thumbs) return;
 
     currentGallery = images;
+    updateGalleryCount(0);
 
     if (images.length) {
         setMainImage(images[0]);
@@ -1950,14 +2291,25 @@ document.querySelector('.detail-gallery__thumbs')?.addEventListener('click', (e)
     if (!src) return;
 
     setMainImage(src);
+    updateGalleryCount(Number(thumb.dataset.index));
     document.querySelectorAll('.detail-gallery__thumbs .thumb').forEach(t => t.classList.toggle('active', t === thumb));
 });
+
+// Счётчик «2 / 4» на большом фото
+function updateGalleryCount(index) {
+    const el = document.getElementById('detailGalleryCount');
+    if (!el) return;
+    el.classList.toggle('hidden', currentGallery.length < 2);
+    el.textContent = `${index + 1} / ${currentGallery.length}`;
+}
 
 function fillDetailModal(modData) {
     currentMod = modData;
     refreshDownloadUi();
     document.getElementById('detailTitle').textContent = modData.title;
     document.getElementById('detailBreadcrumbTitle').textContent = modData.title;
+    setTextById('detailBreadcrumbGame', modData.game);
+    setTextById('detailBreadcrumbCategory', modData.category);
     document.getElementById('detailDesc').textContent = modData.description;
     document.getElementById('detailGame').textContent = modData.game;
     document.getElementById('detailCategory').textContent = modData.category;
@@ -1983,14 +2335,13 @@ function fillDetailModal(modData) {
     }
 
     const fileLabel = document.getElementById('fileItemLabel');
-    if (fileLabel) {
-        fileLabel.textContent = `Основной файл (v${modData.version})` +
-            (modData.fileSize ? ` · ${formatFileSize(modData.fileSize)}` : '');
-    }
+    if (fileLabel) fileLabel.textContent = `${modData.title} ${modData.version}`.trim();
+    setTextById('detailDownloadSize', modData.fileSize ? ` · ${formatFileSize(modData.fileSize)}` : '');
 
     setGallery(modData.images, gameGradient(modData.game));
     fillDetailExtras(modData);
     renderFavoriteButton();
+    renderReviewsTab(); // отзывы теперь на той же странице, а не на отдельной вкладке
 }
 
 // Делегирование: клик по любой карточке в сетке
@@ -2100,13 +2451,21 @@ function refreshDownloadUi() {
     if (!mod) return;
     const hasFile = !!mod.filePath;
     const status = mod.scanStatus || 'clean';
-    const canDownload = !hasFile || status === 'clean';
+    const banned = mod.banned === true;
+    const canDownload = !hasFile || (status === 'clean' && !banned);
     document.querySelectorAll('.js-download').forEach(btn => { btn.disabled = !canDownload; });
+
+    renderDetailTiles(mod);
 
     const hint = document.querySelector('.download-hint');
     if (!hint) return;
     hint.className = 'download-hint';
     if (!hasFile) { hint.textContent = 'Для этого мода файл недоступен.'; return; }
+    if (banned) {
+        hint.classList.add('download-hint--infected');
+        hint.textContent = `Мод заблокирован администратором${mod.banReason ? `: ${mod.banReason}` : '.'}`;
+        return;
+    }
 
     const report = /^[a-f0-9]{64}$/.test(mod.sha256 || '')
         ? ` <a href="https://www.virustotal.com/gui/file/${mod.sha256}" target="_blank" rel="noopener">Отчёт</a>`
@@ -2132,6 +2491,10 @@ let currentMod = null; // мод, открытый сейчас в деталь�
 async function downloadMod() {
     if (!currentMod?.filePath || !supabase) {
         alert('Для этого мода файл недоступен: это демо-карточка или архив не был загружен.');
+        return;
+    }
+    if (currentMod.banned) {
+        alert('Этот мод заблокирован администратором, скачать его нельзя.');
         return;
     }
     if (currentMod.scanStatus !== 'clean') {
@@ -2253,6 +2616,8 @@ function modToDetailData(mod) {
         fileSize: mod.fileSize || 0,
         fileName: mod.fileName || '',
         filePath: mod.filePath || '',
+        banned: mod.banned === true,
+        banReason: mod.banReason || '',
         scanStatus: mod.scanStatus || 'clean',
         scanDetections: mod.scanDetections ?? null,
         scanEngines: mod.scanEngines ?? null,
@@ -2267,6 +2632,58 @@ function modToDetailData(mod) {
 }
 
 // Всё, что автор может менять и что показывается на странице мода
+// Установка: если в тексте несколько строк, показываем их нумерованными шагами
+function renderInstallSteps(el, text) {
+    el.textContent = '';
+    const lines = String(text || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (lines.length < 2) {
+        const p = document.createElement('p');
+        p.className = 'install-plain';
+        p.textContent = lines[0] || '';
+        el.appendChild(p);
+        return;
+    }
+    lines.forEach((line, i) => {
+        const row = document.createElement('div');
+        row.className = 'install-step';
+        const num = document.createElement('span');
+        num.className = 'install-step__n';
+        num.textContent = String(i + 1).padStart(2, '0');
+        const body = document.createElement('span');
+        body.textContent = line.replace(/^(\d+[.)]|[-•*])\s*/, '');
+        row.append(num, body);
+        el.appendChild(row);
+    });
+}
+
+function renderDetailChips(modData) {
+    const box = document.getElementById('detailChips');
+    if (!box) return;
+    const chips = [modData.category, modData.game, modData.version ? `v${modData.version}` : '', modData.gameVersions]
+        .filter(Boolean);
+    box.innerHTML = chips.map(chip => `<span>${escapeHtml(chip)}</span>`).join('');
+}
+
+// Три плитки в «Обзоре»: версия игры, размер и результат проверки файла
+function renderDetailTiles(modData) {
+    const box = document.getElementById('detailTiles');
+    if (!box || !modData) return;
+    const status = modData.scanStatus || 'clean';
+    const scanText = !modData.filePath ? 'Файл недоступен' : ({
+        clean: 'Проверен на VirusTotal',
+        pending: 'Ждёт проверки',
+        scanning: 'Проверяется',
+        flagged: 'Нужна ручная проверка',
+        infected: 'Найдена угроза',
+        error: 'Проверить не удалось'
+    }[status] || 'Неизвестно');
+    const scanClass = modData.filePath ? ` detail-tile--${status}` : '';
+    box.innerHTML = `
+        <div class="detail-tile"><span class="detail-tile__label">Версия игры</span><b>${escapeHtml(modData.gameVersions || 'Не указана')}</b></div>
+        <div class="detail-tile"><span class="detail-tile__label">Размер архива</span><b>${modData.fileSize ? escapeHtml(formatFileSize(modData.fileSize)) : '—'}</b></div>
+        <div class="detail-tile${scanClass}"><span class="detail-tile__label">Проверка файла</span><b>${escapeHtml(scanText)}</b></div>`;
+}
+
 function fillDetailExtras(modData) {
     const gameVersions = modData.gameVersions || '';
     const detailVersions = document.getElementById('detailGameVersions');
@@ -2278,10 +2695,19 @@ function fillDetailExtras(modData) {
     if (description) description.textContent = modData.fullDescription || modData.description || DEFAULT_DESCRIPTION_TEXT;
 
     const install = document.getElementById('installText');
-    if (install) install.textContent = modData.installNotes || DEFAULT_INSTALL_TEXT;
+    if (install) renderInstallSteps(install, modData.installNotes || DEFAULT_INSTALL_TEXT);
 
+    const updated = formatDate(modData.updatedAt);
     const date = document.querySelector('.update-date');
-    if (date) date.textContent = formatDate(modData.updatedAt) || 'Недавно';
+    if (date) date.textContent = updated || 'Недавно';
+    setTextById('detailUpdated', updated || '—');
+    setTextById('overviewLead', modData.description || '');
+
+    const ext = ((modData.fileName || '').match(/\.([a-z0-9]+)$/i)?.[1] || '').toUpperCase();
+    setTextById('fileItemMeta', [ext, modData.fileSize ? formatFileSize(modData.fileSize) : '', updated].filter(Boolean).join(' · '));
+
+    renderDetailChips(modData);
+    renderDetailTiles(modData);
 
     // Кнопка «Редактировать» видна только автору
     document.getElementById('editModBtn')?.classList.toggle('hidden', !isOwner(modData));
@@ -2594,8 +3020,7 @@ async function renderReviewsTab() {
 
 // Если вкладка «Отзывы» открыта прямо сейчас — перерисовываем (например, после входа)
 function renderReviewsIfOpen() {
-    const open = document.getElementById('tab-reviews')?.classList.contains('active') &&
-                 modDetailModal?.classList.contains('is-open');
+    const open = modDetailModal?.classList.contains('is-open');
     if (open) renderReviews();
 }
 
@@ -3696,25 +4121,69 @@ document.getElementById('favoritesLogin')?.addEventListener('click', () => requi
 // ВКЛАДКИ В ДЕТАЛЬНОМ ОКНЕ
 // ==========================================
 
+const DETAIL_SECTIONS = ['overview', 'description', 'install', 'files', 'reviews'];
+let detailSpyPause = 0;
+
+function detailBox() {
+    return modDetailModal?.querySelector('.modal__box--detail');
+}
+
+function setActiveDetailTab(name) {
+    document.querySelectorAll('#detailTabs a').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+}
+
+// Флажок: плавно переносит к разделу (панель вкладок липкая, поэтому вычитаем её высоту)
+function scrollToDetailSection(name) {
+    const target = document.getElementById(`tab-${name}`);
+    const box = detailBox();
+    if (!target || !box) return;
+    const tabsHeight = document.getElementById('detailTabs')?.offsetHeight || 0;
+    const top = target.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - tabsHeight - 8;
+    detailSpyPause = performance.now() + 700; // пока едем, подсветку не дёргаем
+    setActiveDetailTab(name);
+    box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+}
+
+// При прокрутке подсвечиваем флажок раздела, который сейчас на экране
+function updateDetailSpy() {
+    const box = detailBox();
+    if (!box || performance.now() < detailSpyPause) return;
+    const boxTop = box.getBoundingClientRect().top;
+    const limit = (document.getElementById('detailTabs')?.offsetHeight || 0) + 40;
+    let current = DETAIL_SECTIONS[0];
+    for (const name of DETAIL_SECTIONS) {
+        const el = document.getElementById(`tab-${name}`);
+        if (el && el.getBoundingClientRect().top - boxTop <= limit) current = name;
+    }
+    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) current = DETAIL_SECTIONS[DETAIL_SECTIONS.length - 1];
+    setActiveDetailTab(current);
+}
+
 function activateTab(tabName) {
-    document.querySelectorAll('.detail-tabs a').forEach(t => {
-        t.classList.toggle('active', t.dataset.tab === tabName);
-    });
-    document.querySelectorAll('.tab-pane').forEach(p => {
-        p.classList.toggle('active', p.id === `tab-${tabName}`);
-    });
-    if (tabName === 'reviews') renderReviewsTab();
+    scrollToDetailSection(tabName);
 }
 
 function resetDetailTabs() {
-    activateTab('overview');
+    detailSpyPause = 0;
+    setActiveDetailTab(DETAIL_SECTIONS[0]);
+    const box = detailBox();
+    if (box) box.scrollTop = 0;
 }
 
-document.querySelectorAll('.detail-tabs a').forEach(tab => {
-    tab.addEventListener('click', (e) => {
-        e.preventDefault();
-        activateTab(tab.dataset.tab);
-    });
+modDetailModal?.addEventListener('click', (e) => {
+    const link = e.target.closest('a[data-tab]');
+    if (!link) return;
+    e.preventDefault();
+    scrollToDetailSection(link.dataset.tab);
+});
+
+detailBox()?.addEventListener('scroll', () => requestAnimationFrame(updateDetailSpy), { passive: true });
+
+document.getElementById('openAuthorProfile')?.addEventListener('click', () => {
+    const name = currentMod?.author;
+    if (!name || name === 'Автор' || name === 'Гость') return;
+    closeModal(modDetailModal);
+    goToProfile(name);
 });
 
 // ==========================================
@@ -3724,16 +4193,16 @@ document.querySelectorAll('.detail-tabs a').forEach(tab => {
 // Каждый раздел — отдельная «страница» со своим адресом.
 
 const PROFILE_TABS = [
-    { id: 'overview', label: 'Обзор' },
     { id: 'mods', label: 'Моды' },
     { id: 'guides', label: 'Гайды' },
     { id: 'reviews', label: 'Отзывы' },
-    { id: 'favorites', label: 'Избранное', ownOnly: true }
+    { id: 'favorites', label: 'Избранное', ownOnly: true },
+    { id: 'overview', label: 'Активность' }
 ];
 const profileState = { key: '', request: 0, data: null };
 
-function profileHref(name, tab = 'overview') {
-    return `#user/${encodeURIComponent(name)}${tab === 'overview' ? '' : '/' + tab}`;
+function profileHref(name, tab = 'mods') {
+    return `#user/${encodeURIComponent(name)}${tab === 'mods' ? '' : '/' + tab}`;
 }
 
 function goToProfile(name) {
@@ -3752,11 +4221,19 @@ function setProfileState(text, withHomeLink = false) {
 
 async function fetchProfileBundle(name) {
     const pattern = name.replace(/[\\%_]/g, m => '\\' + m); // в ilike «_» и «%» — подстановочные знаки
-    const { data: rows, error } = await supabase
+    let { data: rows, error } = await supabase
         .from('profiles')
-        .select('id, username, avatar_url, created_at')
+        .select('id, username, avatar_url, created_at, banner_url')
         .ilike('username', pattern)
         .limit(5);
+    if (error) {
+        // Колонки banner_url может ещё не быть (supabase-banner.sql не запускали): грузим профиль без неё
+        ({ data: rows, error } = await supabase
+            .from('profiles')
+            .select('id, username, avatar_url, created_at')
+            .ilike('username', pattern)
+            .limit(5));
+    }
     if (error) throw error;
     const profile = (rows || []).find(r => r.username.toLowerCase() === name.toLowerCase());
     if (!profile) return null;
@@ -3882,24 +4359,57 @@ function profileOverviewHtml(b, own) {
     return html;
 }
 
+function profileGames(mods) {
+    return [...new Set(mods.map(m => m.game).filter(Boolean))];
+}
+
+// Средняя оценка по всем модам автора с учётом числа оценок у каждого
+function profileRating(mods) {
+    const rated = mods.filter(m => m.ratingCount > 0);
+    const total = rated.reduce((sum, m) => sum + m.ratingCount, 0);
+    if (!total) return '—';
+    return formatRating(rated.reduce((sum, m) => sum + m.ratingAvg * m.ratingCount, 0) / total);
+}
+
+// Мод в списке «Моды автора»: обложка слева, описание и цифры справа
+function profileModHtml(mod) {
+    const gradient = gameGradient(mod.game);
+    const cover = safeImages(mod)[0];
+    const bg = cover ? `url('${cover}') center / cover no-repeat, ${gradient}` : gradient;
+    return `
+        <article class="profile-mod" data-open-mod="${escapeHtml(mod.id)}">
+            <div class="profile-mod__cover" style="background: ${bg};"></div>
+            <div class="profile-mod__body">
+                <div class="profile-mod__game">${escapeHtml(mod.game || 'Игра')} · ${escapeHtml(mod.category || 'Разное')}</div>
+                <h3 class="profile-mod__title">${escapeHtml(mod.title || 'Без названия')}</h3>
+                <p class="profile-mod__desc">${escapeHtml(mod.description || 'Описание отсутствует.')}</p>
+                <div class="profile-mod__foot">
+                    <span>↓ ${escapeHtml(formatCount(mod.downloads))}</span>
+                    <span>★ ${escapeHtml(formatRating(mod.ratingAvg))}</span>
+                    <span class="profile-mod__open">Открыть мод ↗</span>
+                </div>
+            </div>
+        </article>`;
+}
+
 function profileTabHtml(b, own, tab) {
     if (tab === 'mods') {
-        return b.mods.length
-            ? `<h2 class="profile-title">Моды</h2><div class="my-works-grid">${b.mods.map(createModCard).join('')}</div>`
-            : profileEmptyHtml(own, 'Ты ещё не загрузил ни одного мода.', 'Этот пользователь ещё не загрузил ни одного мода.', PROFILE_UPLOAD_BTN);
+        return `<h2 class="profile-title">Моды автора</h2>` + (b.mods.length
+            ? `<div class="profile-mods">${b.mods.map(profileModHtml).join('')}</div>`
+            : profileEmptyHtml(own, 'Ты ещё не загрузил ни одного мода.', 'Этот пользователь ещё не загрузил ни одного мода.', PROFILE_UPLOAD_BTN));
     }
     if (tab === 'guides') {
-        return b.guides.length
-            ? `<h2 class="profile-title">Гайды</h2><div class="guides-grid">${b.guides.map(guideCardHtml).join('')}</div>`
-            : profileEmptyHtml(own, 'Ты ещё не опубликовал ни одного гайда.', 'Этот пользователь ещё не опубликовал ни одного гайда.', PROFILE_GUIDE_BTN);
+        return `<h2 class="profile-title">Гайды</h2>` + (b.guides.length
+            ? `<div class="guides-grid">${b.guides.map(guideCardHtml).join('')}</div>`
+            : profileEmptyHtml(own, 'Ты ещё не опубликовал ни одного гайда.', 'Этот пользователь ещё не опубликовал ни одного гайда.', PROFILE_GUIDE_BTN));
     }
     if (tab === 'reviews') {
-        return b.reviews.length
-            ? `<h2 class="profile-title">Отзывы</h2><div class="profile-panel__body" style="padding:0">${b.reviews.map(profileReviewHtml).join('')}</div>`
-            : profileEmptyHtml(false, '', own ? 'Ты ещё не оставил ни одного отзыва.' : 'Этот пользователь ещё не оставил ни одного отзыва.');
+        return `<h2 class="profile-title">Отзывы</h2>` + (b.reviews.length
+            ? `<div class="profile-panel__body" style="padding:0">${b.reviews.map(profileReviewHtml).join('')}</div>`
+            : profileEmptyHtml(false, '', own ? 'Ты ещё не оставил ни одного отзыва.' : 'Этот пользователь ещё не оставил ни одного отзыва.'));
     }
     if (tab === 'favorites') return '<h2 class="profile-title">Избранное</h2><div id="profileFavorites"><div class="profile-empty">Загружаем…</div></div>';
-    return profileOverviewHtml(b, own);
+    return `<h2 class="profile-title">Активность</h2>` + profileOverviewHtml(b, own);
 }
 
 function drawProfile(tab) {
@@ -3909,12 +4419,23 @@ function drawProfile(tab) {
 
     const own = !!currentUser && b.profile.id === currentUser.id;
     const tabs = PROFILE_TABS.filter(t => !t.ownOnly || own);
-    if (!tabs.some(t => t.id === tab)) tab = 'overview';
+    if (!tabs.some(t => t.id === tab)) tab = 'mods';
 
     const name = b.profile.username;
     const totalDownloads = b.mods.reduce((sum, m) => sum + m.downloads, 0);
     const counts = { mods: b.mods.length, guides: b.guides.length, reviews: b.reviews.length, favorites: favoriteIds.size };
     const since = formatDate(b.profile.created_at);
+    const games = profileGames(b.mods);
+    const top = [...b.mods].sort(CATALOG_SORTS.popular)[0];
+    const customBanner = isSafeAvatarUrl(b.profile.banner_url) ? b.profile.banner_url : '';
+    const topImage = customBanner || (top ? safeImages(top)[0] : '');
+    const shade = 'linear-gradient(180deg, rgba(4, 22, 29, 0.15) 0%, rgba(4, 22, 29, 0.85) 100%)';
+    const bannerBg = topImage
+        ? `${shade}, url('${topImage}') center / cover no-repeat`
+        : `${shade}, linear-gradient(135deg, #14636b 0%, #0d3545 55%, #08202b 100%)`;
+    const subtitle = games.length
+        ? `Моды для ${games.slice(0, 3).join(', ')}${games.length > 3 ? ' и других игр' : ''}`
+        : (since ? `На MODY с ${since}` : 'Участник MODY');
 
     document.title = `${name} — MODY`;
     const crumb = document.getElementById('profileCrumb');
@@ -3922,28 +4443,63 @@ function drawProfile(tab) {
 
     root.innerHTML = `
         <header class="profile-hero">
-            <div class="profile-avatar"></div>
-            <div class="profile-hero__info">
-                <h1 class="profile-name">${escapeHtml(name)}${own ? '<span class="profile-you">это ты</span>' : ''}</h1>
-                ${since ? `<p class="profile-since">На MODY с ${escapeHtml(since)}</p>` : ''}
-                <p class="profile-line">${b.mods.length} ${modsWord(b.mods.length)} · ${b.guides.length} ${plural(b.guides.length, 'гайд', 'гайда', 'гайдов')} · ${b.reviews.length} ${plural(b.reviews.length, 'отзыв', 'отзыва', 'отзывов')}</p>
+            <div class="profile-banner" style="background: ${bannerBg};">
+                ${top && !customBanner ? `<span class="profile-banner__caption">${escapeHtml(top.title)}</span>` : ''}
+                ${own ? '<button type="button" class="btn btn--outline profile-banner__edit" data-profile-edit>Сменить фон</button>' : ''}
             </div>
-            <div class="profile-hero__side">
-                <div class="profile-level"><div>Скачано<small>все моды автора</small></div><span class="profile-level__badge">${escapeHtml(formatCount(totalDownloads))}</span></div>
-                ${own ? '<button type="button" class="btn btn--outline" data-profile-edit>Настроить профиль</button>' : ''}
+            <div class="profile-hero__row">
+                <div class="profile-avatar"></div>
+                <div class="profile-hero__info">
+                    <h1 class="profile-name">${escapeHtml(name)}
+                        <span class="profile-role">${b.mods.length ? 'Автор модов' : 'Участник'}</span>
+                        ${own ? '<span class="profile-you">это ты</span>' : ''}
+                    </h1>
+                    <p class="profile-sub">${escapeHtml(subtitle)}</p>
+                </div>
+                <div class="profile-hero__actions">
+                    ${own ? '<button type="button" class="btn btn--primary" data-profile-edit>Настроить профиль</button>' : ''}
+                    <button type="button" class="btn btn--outline" data-profile-share>Поделиться</button>
+                </div>
+            </div>
+            <div class="profile-stats">
+                <div><b>${b.mods.length}</b><span>${plural(b.mods.length, 'Опубликованный мод', 'Опубликованных мода', 'Опубликованных модов')}</span></div>
+                <div><b>${escapeHtml(formatCount(totalDownloads))}</b><span>Скачиваний</span></div>
+                <div><b>${escapeHtml(profileRating(b.mods))}</b><span>Оценка модов</span></div>
             </div>
         </header>
+
+        <nav class="profile-tabs" aria-label="Разделы профиля">
+            ${tabs.map(t => `<a href="${profileHref(name, t.id)}" class="${t.id === tab ? 'active' : ''}">${t.label}${counts[t.id] !== undefined ? `<em>${counts[t.id]}</em>` : ''}</a>`).join('')}
+        </nav>
+
         <div class="profile-body">
             <div class="profile-main">${profileTabHtml(b, own, tab)}</div>
-            <nav class="profile-nav" aria-label="Разделы профиля">
-                <div class="profile-nav__title">Разделы</div>
-                ${tabs.map(t => `<a href="${profileHref(name, t.id)}" class="${t.id === tab ? 'active' : ''}">${t.label}${counts[t.id] !== undefined ? `<em>${counts[t.id]}</em>` : ''}</a>`).join('')}
-            </nav>
+            <aside class="profile-aside">
+                <h2 class="profile-title">Об авторе</h2>
+                <div class="profile-panel profile-about">
+                    <p>${escapeHtml(name)} ${b.mods.length ? 'публикует моды на MODY.' : 'участник MODY.'}</p>
+                    ${games.length ? `<div class="profile-about__row"><span>Игры</span><b>${games.map(escapeHtml).join(', ')}</b></div>` : ''}
+                    ${since ? `<div class="profile-about__row"><span>На MODY с</span><b>${escapeHtml(since)}</b></div>` : ''}
+                    <div class="profile-about__row"><span>Гайдов</span><b>${b.guides.length}</b></div>
+                    <div class="profile-about__row"><span>Отзывов</span><b>${b.reviews.length}</b></div>
+                </div>
+            </aside>
         </div>`;
 
     fillAvatar(root.querySelector('.profile-avatar'), b.profile.avatar_url, name);
     paintFavorites();
     if (tab === 'favorites') loadProfileFavorites(profileState.request);
+}
+
+async function shareProfile(button) {
+    const original = button.textContent;
+    try {
+        await navigator.clipboard.writeText(location.href);
+        button.textContent = 'Ссылка скопирована';
+    } catch {
+        button.textContent = 'Скопируй адрес из строки браузера';
+    }
+    setTimeout(() => { button.textContent = original; }, 2200);
 }
 
 async function loadProfileFavorites(requestId) {
@@ -3962,7 +4518,7 @@ async function loadProfileFavorites(requestId) {
     }
 }
 
-async function renderProfile(name, tab = 'overview') {
+async function renderProfile(name, tab = 'mods') {
     if (!document.getElementById('profileRoot')) return;
     if (!supabase) { setProfileState('База данных не подключена: заполни js/config.js.'); return; }
     if (!authReady) { setProfileState('Загружаем…'); return; }
@@ -4011,6 +4567,8 @@ function openModById(id) {
 document.getElementById('profileRoot')?.addEventListener('click', (e) => {
     if (e.target.closest('.mod-card')) { handleModGridClick(e); return; }
     if (e.target.closest('[data-profile-edit]')) { openSettings(); return; }
+    const share = e.target.closest('[data-profile-share]');
+    if (share) { shareProfile(share); return; }
     if (e.target.closest('[data-profile-upload]')) { uploadBtn?.click(); return; }
     const row = e.target.closest('[data-open-mod]');
     if (row) openModById(row.dataset.openMod);
@@ -4106,6 +4664,298 @@ function startLiveStats() {
     setInterval(() => { if (!document.hidden) refreshLiveStats(); }, 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshLiveStats(); });
 }
+
+// ==========================================
+// АДМИН-ПАНЕЛЬ (#admin)
+// ==========================================
+// Права проверяет база (функция is_admin и политики), а не этот код: кнопка в меню лишь удобство.
+// Все действия идут через функции admin_* в базе, и каждая из них сама проверяет, что вызывает админ.
+
+let isAdmin = false;
+let adminChecked = false;
+
+const adminState = {
+    tab: 'mods',          // 'mods' | 'users' | 'log'
+    filter: 'failed',     // 'failed' | 'pending' | 'banned' | 'all'
+    userQuery: '',
+    mods: [],
+    users: [],
+    log: [],
+    message: '',
+    messageIsError: false
+};
+
+const ADMIN_SCAN_LABELS = {
+    pending: 'Ждёт проверки', scanning: 'Проверяется', clean: 'Чисто',
+    flagged: 'Подозрительный', infected: 'Угроза', error: 'Ошибка проверки'
+};
+const ADMIN_LOG_LABELS = {
+    mod_ban: 'Мод заблокирован', mod_unban: 'Мод разблокирован',
+    user_ban: 'Аккаунт заблокирован', user_unban: 'Аккаунт разблокирован',
+    scan_clean: 'Мод одобрен', scan_flagged: 'Помечен подозрительным',
+    scan_infected: 'Помечен как угроза', scan_reset: 'Проверка запущена заново'
+};
+const ADMIN_FILTERS = [
+    { id: 'failed', label: 'Не прошли проверку', test: m => ['flagged', 'infected', 'error'].includes(m.scanStatus) },
+    { id: 'pending', label: 'Ждут проверки', test: m => ['pending', 'scanning'].includes(m.scanStatus) },
+    { id: 'banned', label: 'Заблокированные', test: m => m.banned },
+    { id: 'all', label: 'Все моды', test: () => true }
+];
+
+async function refreshAdminStatus() {
+    let result = false;
+    if (supabase && currentUser) {
+        try {
+            const { data, error } = await supabase.rpc('is_admin');
+            result = !error && data === true;
+        } catch { /* функции может ещё не быть: считаем, что не админ */ }
+    }
+    isAdmin = result;
+    adminChecked = true;
+    userMenu?.querySelector('.user-menu__admin')?.classList.toggle('hidden', !isAdmin);
+    if (location.hash === '#admin') renderAdmin();
+}
+
+function setAdminMessage(text, isError = false) {
+    adminState.message = text;
+    adminState.messageIsError = isError;
+    const box = document.getElementById('adminMessage');
+    if (!box) return;
+    box.textContent = text;
+    box.classList.toggle('hidden', !text);
+    box.classList.toggle('is-error', isError);
+}
+
+function adminStateHtml(text, withHome = false) {
+    return `<div class="admin-empty"><p>${escapeHtml(text)}</p>${withHome ? '<a class="btn btn--primary" style="margin-top:14px" href="#home">На главную</a>' : ''}</div>`;
+}
+
+async function loadAdminData() {
+    const [modsRes, usersRes, logRes] = await Promise.all([
+        supabase.from('mods').select('*').order('created_at', { ascending: false }).limit(500),
+        supabase.from('profiles').select('id, username, avatar_url, created_at, banned').order('created_at', { ascending: false }).limit(500),
+        supabase.from('moderation_log').select('*').order('created_at', { ascending: false }).limit(50)
+    ]);
+    if (modsRes.error) throw modsRes.error;
+    if (usersRes.error) throw usersRes.error;
+
+    adminState.mods = modsRes.data.map(rowToMod);
+    adminState.mods.forEach(m => modsCache.set(m.id, m));
+    adminState.users = usersRes.data;
+    adminState.log = logRes.error ? [] : logRes.data;
+}
+
+async function renderAdmin() {
+    const root = document.getElementById('adminRoot');
+    if (!root) return;
+    if (!supabase) { root.innerHTML = adminStateHtml('База данных не подключена.'); return; }
+    if (!authReady || !adminChecked) { root.innerHTML = adminStateHtml('Проверяем доступ…'); return; }
+    if (!currentUser || !isAdmin) { root.innerHTML = adminStateHtml('Эта страница доступна только администраторам.', true); return; }
+
+    root.innerHTML = adminStateHtml('Загружаем данные…');
+    try {
+        await loadAdminData();
+        drawAdmin();
+    } catch (err) {
+        console.error('Ошибка загрузки админ-панели:', err);
+        root.innerHTML = adminStateHtml(`Не удалось загрузить данные: ${err.message || err}. Запускали ли supabase-admin.sql?`);
+    }
+}
+
+function adminModRowHtml(mod) {
+    const gradient = gameGradient(mod.game);
+    const cover = safeImages(mod)[0];
+    const bg = cover ? `url('${cover}') center / cover no-repeat, ${gradient}` : gradient;
+    const status = mod.scanStatus || 'clean';
+    const report = /^[a-f0-9]{64}$/.test(mod.sha256 || '')
+        ? ` · <a href="https://www.virustotal.com/gui/file/${mod.sha256}" target="_blank" rel="noopener">отчёт VirusTotal</a>` : '';
+    const detections = mod.scanEngines ? ` · срабатываний: ${mod.scanDetections || 0} из ${mod.scanEngines}` : '';
+    const id = escapeHtml(mod.id);
+
+    const actions = [`<button type="button" class="admin-btn" data-admin-action="open" data-id="${id}">Открыть</button>`];
+    if (status !== 'clean') actions.push(`<button type="button" class="admin-btn admin-btn--ok" data-admin-action="approve" data-id="${id}">Одобрить</button>`);
+    if (status === 'flagged') actions.push(`<button type="button" class="admin-btn admin-btn--danger" data-admin-action="infected" data-id="${id}">Это угроза</button>`);
+    if (mod.filePath) actions.push(`<button type="button" class="admin-btn" data-admin-action="rescan" data-id="${id}">Перепроверить</button>`);
+    actions.push(mod.banned
+        ? `<button type="button" class="admin-btn admin-btn--ok" data-admin-action="unban-mod" data-id="${id}">Разблокировать</button>`
+        : `<button type="button" class="admin-btn admin-btn--danger" data-admin-action="ban-mod" data-id="${id}">Заблокировать мод</button>`);
+
+    return `
+        <div class="admin-row">
+            <div class="admin-row__thumb" style="background: ${bg};"></div>
+            <div class="admin-row__main">
+                <div class="admin-row__title">
+                    <button type="button" data-admin-action="open" data-id="${id}">${escapeHtml(mod.title || 'Без названия')}</button>
+                    <span class="admin-badge admin-badge--${escapeHtml(status)}">${escapeHtml(ADMIN_SCAN_LABELS[status] || status)}</span>
+                    ${mod.banned ? '<span class="admin-badge admin-badge--banned">Заблокирован</span>' : ''}
+                </div>
+                <div class="admin-row__meta">
+                    <a href="${profileHref(mod.author || '')}">${escapeHtml(mod.author || 'Автор')}</a>
+                    · ${escapeHtml(mod.game || 'Игра')} · ${escapeHtml(formatDate(mod.createdAt) || '')}${detections}${report}
+                </div>
+                ${mod.banned && mod.banReason ? `<div class="admin-row__reason">Причина блокировки: ${escapeHtml(mod.banReason)}</div>` : ''}
+            </div>
+            <div class="admin-row__actions">${actions.join('')}</div>
+        </div>`;
+}
+
+function adminModsHtml() {
+    const filter = ADMIN_FILTERS.find(f => f.id === adminState.filter) || ADMIN_FILTERS[0];
+    const chips = ADMIN_FILTERS.map(f => {
+        const count = adminState.mods.filter(f.test).length;
+        return `<button type="button" class="${f.id === filter.id ? 'active' : ''}" data-admin-filter="${f.id}">${f.label}<em>${count}</em></button>`;
+    }).join('');
+    const list = adminState.mods.filter(filter.test);
+    return `
+        <div class="admin-chips">${chips}</div>
+        <div class="admin-list">${list.length ? list.map(adminModRowHtml).join('') : adminStateHtml('В этом списке пусто.')}</div>`;
+}
+
+function adminUsersListHtml() {
+    const query = adminState.userQuery.trim().toLowerCase();
+    const modCount = new Map();
+    adminState.mods.forEach(m => modCount.set(m.userId, (modCount.get(m.userId) || 0) + 1));
+
+    const users = adminState.users.filter(u => !query || String(u.username || '').toLowerCase().includes(query));
+    if (!users.length) return adminStateHtml('Пользователи не найдены.');
+
+    return users.map(user => {
+        const id = escapeHtml(user.id);
+        const isSelf = currentUser && user.id === currentUser.id;
+        const initial = escapeHtml(getInitials(user.username || '?'));
+        const avatar = isSafeAvatarUrl(user.avatar_url)
+            ? `<img class="avatar-img" src="${escapeHtml(user.avatar_url)}" alt="">` : initial;
+        const action = isSelf ? '' : (user.banned
+            ? `<button type="button" class="admin-btn admin-btn--ok" data-admin-action="unban-user" data-id="${id}">Разблокировать</button>`
+            : `<button type="button" class="admin-btn admin-btn--danger" data-admin-action="ban-user" data-id="${id}">Заблокировать</button>`);
+        return `
+            <div class="admin-row admin-row--user">
+                <div class="admin-row__avatar">${avatar}</div>
+                <div class="admin-row__main">
+                    <div class="admin-row__title">
+                        <a href="${profileHref(user.username || '')}">${escapeHtml(user.username || 'Без ника')}</a>
+                        ${user.banned ? '<span class="admin-badge admin-badge--banned">Заблокирован</span>' : ''}
+                        ${isSelf ? '<span class="admin-badge">это ты</span>' : ''}
+                    </div>
+                    <div class="admin-row__meta">С ${escapeHtml(formatDate(user.created_at) || '—')} · модов: ${modCount.get(user.id) || 0}</div>
+                </div>
+                <div class="admin-row__actions">${action}</div>
+            </div>`;
+    }).join('');
+}
+
+function adminLogHtml() {
+    if (!adminState.log.length) return adminStateHtml('Журнал пока пуст.');
+    return `<div class="admin-log">${adminState.log.map(entry => `
+        <div class="admin-log__row">
+            <span>${escapeHtml(shortDate(entry.created_at))}</span>
+            <span>${escapeHtml(ADMIN_LOG_LABELS[entry.action] || entry.action)}</span>
+            <span>${escapeHtml(entry.target_label || '')}${entry.reason ? ` <em>· ${escapeHtml(entry.reason)}</em>` : ''}</span>
+        </div>`).join('')}</div>`;
+}
+
+function drawAdmin() {
+    const root = document.getElementById('adminRoot');
+    if (!root) return;
+    const tabs = [['mods', 'Моды'], ['users', 'Пользователи'], ['log', 'Журнал']];
+    let body = '';
+    if (adminState.tab === 'users') {
+        body = `<input type="search" class="admin-search" id="adminUserSearch" placeholder="Найти по нику" value="${escapeHtml(adminState.userQuery)}">
+                <div class="admin-list" id="adminUsersList">${adminUsersListHtml()}</div>`;
+    } else if (adminState.tab === 'log') {
+        body = adminLogHtml();
+    } else {
+        body = adminModsHtml();
+    }
+
+    root.innerHTML = `
+        <div class="admin-head">
+            <h1>Админ-панель</h1>
+            <p>Модерация модов и аккаунтов. Все действия попадают в журнал.</p>
+        </div>
+        <div class="admin-tabs">
+            ${tabs.map(([id, label]) => `<button type="button" class="${id === adminState.tab ? 'active' : ''}" data-admin-tab="${id}">${label}</button>`).join('')}
+        </div>
+        <div class="admin-message hidden" id="adminMessage" role="status"></div>
+        ${body}`;
+    setAdminMessage(adminState.message, adminState.messageIsError);
+}
+
+async function adminRun(rpcName, params, successText) {
+    setAdminMessage('Выполняем…');
+    const { error } = await supabase.rpc(rpcName, params);
+    if (error) {
+        setAdminMessage(`Не получилось: ${error.message}`, true);
+        return false;
+    }
+    try {
+        await loadAdminData();
+        drawAdmin();
+    } catch (err) {
+        console.error('Не удалось обновить список:', err);
+    }
+    setAdminMessage(successText);
+    return true;
+}
+
+// Причину блокировки вводят в окне браузера; «Отмена» отменяет действие
+function askBanReason(question) {
+    const text = window.prompt(question, '');
+    return text === null ? null : text.trim();
+}
+
+async function handleAdminAction(action, id) {
+    const mod = adminState.mods.find(m => m.id === id);
+    const user = adminState.users.find(u => u.id === id);
+    const title = mod?.title || 'мод';
+
+    if (action === 'open') { openModById(id); return; }
+
+    if (action === 'approve') {
+        if (!window.confirm(`Одобрить «${title}»? Мод станет доступен для скачивания.`)) return;
+        await adminRun('admin_set_scan_status', { p_mod_id: id, p_status: 'clean', p_reason: null }, `«${title}» одобрен.`);
+    } else if (action === 'infected') {
+        if (!window.confirm(`Пометить «${title}» как угрозу? Скачивание останется закрытым.`)) return;
+        await adminRun('admin_set_scan_status', { p_mod_id: id, p_status: 'infected', p_reason: null }, `«${title}» помечен как угроза.`);
+    } else if (action === 'rescan') {
+        if (!window.confirm(`Отправить «${title}» на проверку заново?`)) return;
+        if (await adminRun('admin_reset_scan', { p_mod_id: id }, `«${title}» отправлен на повторную проверку.`)) queueScan(id);
+    } else if (action === 'ban-mod') {
+        const reason = askBanReason(`Причина блокировки «${title}» (её увидит автор):`);
+        if (reason === null) return;
+        await adminRun('admin_ban_mod', { p_mod_id: id, p_banned: true, p_reason: reason || null }, `«${title}» заблокирован.`);
+    } else if (action === 'unban-mod') {
+        if (!window.confirm(`Разблокировать «${title}»?`)) return;
+        await adminRun('admin_ban_mod', { p_mod_id: id, p_banned: false, p_reason: null }, `«${title}» разблокирован.`);
+    } else if (action === 'ban-user') {
+        const name = user?.username || 'пользователь';
+        const reason = askBanReason(`Причина блокировки аккаунта «${name}». Он не сможет загружать моды, писать отзывы и гайды, а его моды скроются из каталога:`);
+        if (reason === null) return;
+        await adminRun('admin_ban_user', { p_user_id: id, p_banned: true, p_reason: reason || null }, `Аккаунт «${name}» заблокирован.`);
+    } else if (action === 'unban-user') {
+        const name = user?.username || 'пользователь';
+        if (!window.confirm(`Разблокировать аккаунт «${name}»?`)) return;
+        await adminRun('admin_ban_user', { p_user_id: id, p_banned: false, p_reason: null }, `Аккаунт «${name}» разблокирован.`);
+    }
+}
+
+document.getElementById('adminRoot')?.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-admin-tab]');
+    if (tab) { adminState.tab = tab.dataset.adminTab; setAdminMessage(''); drawAdmin(); return; }
+
+    const filter = e.target.closest('[data-admin-filter]');
+    if (filter) { adminState.filter = filter.dataset.adminFilter; drawAdmin(); return; }
+
+    const action = e.target.closest('[data-admin-action]');
+    if (action) handleAdminAction(action.dataset.adminAction, action.dataset.id);
+});
+
+document.getElementById('adminRoot')?.addEventListener('input', (e) => {
+    if (e.target.id !== 'adminUserSearch') return;
+    adminState.userQuery = e.target.value;
+    const list = document.getElementById('adminUsersList');
+    if (list) list.innerHTML = adminUsersListHtml();
+});
 
 // ==========================================
 // ИНИЦИАЛИЗАЦИЯ

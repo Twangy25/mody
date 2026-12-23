@@ -19,6 +19,8 @@
     <link rel="stylesheet" href="css/components/favorites.css">
     <link rel="stylesheet" href="css/components/profile.css">
     <link rel="stylesheet" href="css/components/scan.css">
+    <link rel="stylesheet" href="css/components/detail.css">
+    <link rel="stylesheet" href="css/components/admin.css">
     <link rel="stylesheet" href="css/components/responsive.css">
 </head>
 <body>
@@ -249,9 +251,17 @@
         <!-- СТРАНИЦА: ПРОФИЛЬ (#user/<ник>) -->
         <section class="profile-page container hidden" id="profileView">
             <div class="breadcrumbs">
-                <a href="#home">Главная</a> / <span class="current" id="profileCrumb">Профиль</span>
+                <a href="#home">Главная</a> / <span>Профиль автора</span> / <span class="current" id="profileCrumb">Профиль</span>
             </div>
             <div id="profileRoot"></div>
+        </section>
+
+        <!-- СТРАНИЦА: АДМИН-ПАНЕЛЬ (#admin) -->
+        <section class="admin-page container hidden" id="adminView">
+            <div class="breadcrumbs">
+                <a href="#home">Главная</a> / <span class="current">Админ-панель</span>
+            </div>
+            <div id="adminRoot"></div>
         </section>
 
         <!-- СТРАНИЦА: МОИ РАБОТЫ (#my-works) -->
@@ -501,135 +511,140 @@
         <div class="detail-container">
             <!-- Хлебные крошки -->
             <div class="breadcrumbs">
-                <span>Главная</span> / <span>Cyberpunk 2077</span> / <span>Графика</span> / <span id="detailBreadcrumbTitle" class="current">Night City Reborn</span>
+                <span>Главная</span> / <span id="detailBreadcrumbGame">Игра</span> / <span id="detailBreadcrumbCategory">Категория</span> / <span id="detailBreadcrumbTitle" class="current">Мод</span>
+            </div>
+
+            <!-- Действия -->
+            <div class="detail-actions">
+                <button type="button" class="btn btn--outline hidden" id="favoriteModBtn">☆ В избранное</button>
+                <button type="button" class="btn btn--outline hidden" id="editModBtn">Редактировать мод</button>
             </div>
 
             <!-- Верхний блок (Фото + Инфо) -->
             <div class="detail-top">
                 <div class="detail-gallery">
-                    <div class="detail-gallery__main" style="background: #0d3545;"></div>
+                    <div class="detail-gallery__main" style="background: #0d3545;">
+                        <span class="detail-gallery__count hidden" id="detailGalleryCount">1 / 1</span>
+                    </div>
                     <div class="detail-gallery__thumbs">
                         <div class="thumb active" style="background: #0d3545;"></div>
-                        <div class="thumb" style="background: #1e3a8a;"></div>
-                        <div class="thumb" style="background: #4c1d95;"></div>
-                        <div class="thumb" style="background: #064e3b;"></div>
                     </div>
                 </div>
-                
+
                 <div class="detail-info">
                     <div class="detail-info__tags">
-                        <span class="detail-game" id="detailGame">Cyberpunk 2077</span>
-                        <span class="badge badge--accent">ВЫБОР РЕДАКЦИИ</span>
+                        <span class="detail-game" id="detailGame">Игра</span>
                     </div>
-                    <h1 id="detailTitle">Night City Reborn</h1>
-                    <p class="detail-desc" id="detailDesc">Новый свет, отражения и атмосфера города, в который захочется вернуться.</p>
-                    
+                    <h1 id="detailTitle">Мод</h1>
+                    <p class="detail-desc" id="detailDesc"></p>
+
                     <div class="detail-author">
-                        <span class="author-avatar">NW</span>
-                        <span class="author-name">Автор: <b id="detailAuthor">NovaWorks</b></span>
+                        <span class="author-avatar">M</span>
+                        <span class="author-name"><small>Автор мода</small><b id="detailAuthor">Автор</b></span>
                     </div>
 
-                    <div class="detail-stats">  
+                    <div class="detail-stats">
                         <div class="stat-item"><span class="stat-val">0</span><span class="stat-label">Скачиваний</span></div>
                         <div class="stat-item"><span class="stat-val">★</span><span class="stat-label">Рейтинг</span></div>
                     </div>
-                                                    
+
                     <div class="detail-table">
                         <div class="table-row"><span>Категория</span><span id="detailCategory"></span></div>
                         <div class="table-row"><span>Версия мода</span><span id="detailVersion"></span></div>
                         <div class="table-row"><span>Версии игры</span><span id="detailGameVersions">—</span></div>
+                        <div class="table-row"><span>Обновление</span><span id="detailUpdated">—</span></div>
                         <div class="table-row"><span>Размер архива</span><span id="detailSize">—</span></div>
                     </div>
 
                     <button type="button" class="btn btn--primary w-100 detail-download-btn js-download">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:8px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-                        Скачать мод
+                        Скачать мод<span id="detailDownloadSize"></span>
                     </button>
-                    <p class="download-hint">Файл загружен пользователем и не проверялся антивирусом</p>
-                    <button type="button" class="btn btn--outline w-100 hidden" id="favoriteModBtn">☆ В избранное</button>
-                    <button type="button" class="btn btn--outline w-100 hidden" id="editModBtn">Редактировать мод</button>
+                    <p class="download-hint">Файл ждёт проверки антивирусами.</p>
                 </div>
             </div>
 
-                        <!-- Табы -->
-            <div class="detail-tabs">
-                <a href="#" class="active" data-tab="overview">Обзор</a>
-                <a href="#" data-tab="description">Описание</a>
-                <a href="#" data-tab="install">Установка</a>
-                <a href="#" data-tab="files">Файлы и версии</a>
-                <a href="#" data-tab="reviews">Отзывы</a>
+            <!-- Флажки: переносят к разделам ниже -->
+            <div class="detail-tabs" id="detailTabs">
+                <a href="#tab-overview" class="active" data-tab="overview">Обзор</a>
+                <a href="#tab-description" data-tab="description">Описание</a>
+                <a href="#tab-install" data-tab="install">Установка</a>
+                <a href="#tab-files" data-tab="files">Файлы и версии</a>
+                <a href="#tab-reviews" data-tab="reviews">Отзывы</a>
             </div>
 
-            <!-- КОНТЕНТ ВКЛАДОК -->
-            <div class="detail-tab-content">
-                
-                <!-- Вкладка 1: Обзор -->
-                <div class="tab-pane active" id="tab-overview">
-                    <div class="detail-bottom">
-                        <div class="detail-main-content">
-                            <div class="detail-update-box">
-                                <div class="update-header">
-                                    <span class="update-tag">ОБНОВЛЕНИЕ <span class="mod-version-text">2.1.0</span></span>
-                                    <span class="update-date">Недавно</span>
-                                </div>
-                                
-                            </div>
+            <!-- Разделы: все на одной странице -->
+            <div class="detail-bottom">
+                <div class="detail-main-content">
 
-                                
+                    <section class="detail-section" id="tab-overview">
+                        <div class="detail-update-box">
+                            <div class="update-header">
+                                <span class="update-tag">ВЕРСИЯ <span class="mod-version-text">1.0.0</span></span>
+                                <span class="update-date">Недавно</span>
+                            </div>
+                            <p id="overviewLead"></p>
                         </div>
+                        <div class="detail-tiles" id="detailTiles"></div>
+                    </section>
 
-                        <div class="detail-sidebar">
-                            <div class="sidebar-widget">
-                                <h4>Совместимость</h4>
-                                <div class="widget-table">
-                                    <div class="w-row"><span>Игра</span><span id="widgetGame">Cyberpunk 2077</span></div>
-                                    <div class="w-row"><span>Версия игры</span><span id="widgetGameVersions">1.0 и выше</span></div>
-                                    <div class="w-row"><span>Платформа</span><span>PC / Windows</span></div>
-                                </div>
-                            </div>
-                            
-                            <div class="sidebar-widget author-widget">
-                                <h4>Создано <span id="widgetAuthor">Автором</span></h4>
-                                <p>Новый взгляд на знакомые миры. Графические модификации с вниманием к свету, деталям и атмосфере.</p>
-                                <button class="btn btn--outline w-100">Открыть профиль автора</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Вкладка 2: Описание -->
-                <div class="tab-pane" id="tab-description">
-                    <div class="tab-placeholder tab-text">
-                        <h2>Подробное описание</h2>
+                    <section class="detail-section" id="tab-description">
+                        <h2 class="detail-h2">Описание</h2>
                         <div class="rich-text" id="descriptionText"></div>
-                    </div>
+                    </section>
+
+                    <section class="detail-section" id="tab-install">
+                        <h2 class="detail-h2">Как установить</h2>
+                        <div class="install-steps" id="installText"></div>
+                    </section>
                 </div>
 
-                <!-- Вкладка 3: Установка -->
-                <div class="tab-pane" id="tab-install">
-                    <div class="tab-placeholder tab-text">
-                        <h2>Инструкция по установке</h2>
-                        <div class="rich-text" id="installText"></div>
-                    </div>
-                </div>
-
-                <!-- Вкладка 4: Файлы и версии -->
-                <div class="tab-pane" id="tab-files">
-                    <div class="tab-placeholder">
-                        <h2>Файлы и версии</h2>
-                        <div class="file-item">
-                            <span id="fileItemLabel">Основной файл (v1.0.0)</span>
-                            <button type="button" class="btn btn--primary js-download">Скачать</button>
+                <aside class="detail-sidebar">
+                    <div class="sidebar-widget">
+                        <h4>Совместимость</h4>
+                        <div class="widget-table">
+                            <div class="w-row"><span>Игра</span><span id="widgetGame">—</span></div>
+                            <div class="w-row"><span>Версия игры</span><span id="widgetGameVersions">Не указано</span></div>
+                            <div class="w-row"><span>Платформа</span><span>PC / Windows</span></div>
                         </div>
                     </div>
-                </div>
 
-                <!-- Вкладка 5: Отзывы -->
-                <div class="tab-pane" id="tab-reviews">
-                    <div class="reviews" id="reviewsRoot"></div>
-                </div>
+                    <div class="sidebar-widget author-widget">
+                        <h4>Создано <span id="widgetAuthor">автором</span></h4>
+                        <p>Все моды этого автора, его гайды и отзывы собраны на странице профиля.</p>
+                        <button type="button" class="btn btn--outline w-100" id="openAuthorProfile">Открыть профиль автора</button>
+                    </div>
 
+                    <div class="sidebar-widget">
+                        <h4>Об этом моде</h4>
+                        <div class="detail-chips" id="detailChips"></div>
+                    </div>
+
+                    <div class="sidebar-widget">
+                        <h4>Нужна помощь с установкой?</h4>
+                        <p>Загляните в отзывы: игроки делятся опытом, а автор отвечает на вопросы.</p>
+                        <a href="#tab-reviews" class="detail-help-link" data-tab="reviews">Перейти к отзывам →</a>
+                    </div>
+                </aside>
             </div>
+
+            <section class="detail-section detail-section--wide" id="tab-files">
+                <h2 class="detail-h2">Файлы и версии</h2>
+                <div class="file-card">
+                    <div class="file-card__info">
+                        <div class="file-card__top">
+                            <span class="file-card__name" id="fileItemLabel">Основной файл</span>
+                            <span class="file-card__badge">АКТУАЛЬНАЯ ВЕРСИЯ</span>
+                        </div>
+                        <div class="file-card__meta" id="fileItemMeta"></div>
+                    </div>
+                    <button type="button" class="btn btn--primary js-download">Скачать</button>
+                </div>
+            </section>
+
+            <section class="detail-section detail-section--wide" id="tab-reviews">
+                <div class="reviews" id="reviewsRoot"></div>
+            </section>
         </div>
     </div>
 </div>
@@ -825,6 +840,22 @@
                 </div>
                 <span class="form-hint">PNG, JPG или WEBP. Фото обрезается до квадрата по центру.</span>
                 <p class="form-message hidden" id="avatarMessage" role="alert"></p>
+            </section>
+
+            <section class="settings-section">
+                <h3 class="settings-section__title">Фон профиля</h3>
+                <div class="banner-editor">
+                    <div class="banner-editor__preview is-empty" id="bannerPreview"></div>
+                    <div class="avatar-editor__actions">
+                        <label class="btn btn--outline avatar-editor__btn">
+                            Загрузить фон
+                            <input type="file" id="bannerInput" accept="image/png,image/jpeg,image/webp" hidden>
+                        </label>
+                        <button type="button" class="btn btn--outline avatar-editor__btn hidden" id="bannerRemove">Убрать</button>
+                    </div>
+                </div>
+                <span class="form-hint">PNG, JPG или WEBP. Лучше широкое фото: оно обрежется по центру до 1600×400.</span>
+                <p class="form-message hidden" id="bannerMessage" role="alert"></p>
             </section>
 
             <section class="settings-section">

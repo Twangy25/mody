@@ -1,0 +1,198 @@
+/* ==========================================================================
+   СТРАНИЦА МОДА: один длинный экран с разделами.
+   Вкладки-«флажки» вверху переносят к нужному разделу и подсвечивают тот, что сейчас на экране.
+   ========================================================================== */
+.detail-container { padding-top: 56px; }
+
+/* ---------- Действия (избранное / редактировать) ---------- */
+.detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 24px;
+}
+.detail-actions .btn { width: auto; padding: 9px 18px; font-size: 14px; }
+.detail-actions #editModBtn { margin-top: 0; }
+.detail-actions:not(:has(> :not(.hidden))) { display: none; }
+
+/* ---------- Галерея ---------- */
+.detail-gallery__main { position: relative; overflow: hidden; }
+.detail-gallery__count {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    padding: 4px 10px;
+    background: rgba(4, 22, 29, 0.75);
+    border-radius: 6px;
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* ---------- Карточка с информацией ---------- */
+.detail-info {
+    align-self: start;
+    padding: 24px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.detail-info h1 { font-size: 30px; line-height: 1.2; word-break: break-word; }
+.detail-desc { margin-bottom: 20px; }
+
+.detail-author { margin-bottom: 20px; }
+.detail-author .author-name { display: flex; flex-direction: column; gap: 2px; }
+.detail-author .author-name small { color: var(--text-disabled); font-size: 11px; }
+.detail-author .author-name b { color: var(--accent); font-weight: 600; }
+
+.detail-stats { margin-bottom: 20px; }
+.detail-stats .stat-item { display: flex; flex-direction: column; gap: 2px; }
+.detail-stats .stat-val { font-size: 22px; font-weight: 700; }
+.detail-stats .stat-label { color: var(--text-muted); font-size: 12px; }
+
+.detail-table { margin-bottom: 20px; }
+.detail-table .table-row { font-size: 13px; }
+
+.detail-info .download-hint {
+    margin-top: 12px;
+    text-align: center;
+    font-size: 12px;
+}
+
+/* ---------- Флажки-вкладки ---------- */
+.detail-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    gap: 28px;
+    margin: 0 -24px 32px;
+    padding: 0 24px;
+    overflow-x: auto;
+    background: var(--bg-body);
+    border-bottom: 1px solid var(--border);
+    scrollbar-width: none;
+}
+.detail-tabs::-webkit-scrollbar { display: none; }
+.detail-tabs a {
+    flex: 0 0 auto;
+    padding: 16px 0 14px;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: color 0.2s, border-color 0.2s;
+}
+.detail-tabs a:hover { color: var(--text-main); }
+.detail-tabs a.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* ---------- Разделы ---------- */
+.detail-bottom { gap: 32px; align-items: start; margin-bottom: 8px; }
+.detail-section { margin-bottom: 40px; }
+.detail-section--wide { max-width: 100%; }
+.detail-h2 { margin-bottom: 16px; font-size: 24px; }
+
+.detail-update-box {
+    margin-bottom: 20px;
+    padding: 20px 24px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius);
+}
+.detail-update-box p { color: var(--text-main); line-height: 1.6; overflow-wrap: anywhere; }
+.detail-update-box p:empty { display: none; }
+
+.detail-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.detail-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 18px 20px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.detail-tile__label { color: var(--text-muted); font-size: 12px; }
+.detail-tile b { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.detail-tile--clean b { color: var(--accent); }
+.detail-tile--flagged b { color: #e0b050; }
+.detail-tile--infected b, .detail-tile--error b { color: #e06c6c; }
+
+/* Установка: нумерованные шаги */
+.install-steps { display: flex; flex-direction: column; gap: 12px; }
+.install-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 14px 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.install-step__n {
+    flex: 0 0 auto;
+    min-width: 30px;
+    padding: 2px 0;
+    text-align: center;
+    background: var(--bg-surface);
+    border-radius: 6px;
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 700;
+}
+.install-plain { color: var(--text-muted); font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- Боковая колонка ---------- */
+.detail-sidebar .sidebar-widget:last-child { margin-bottom: 0; }
+.detail-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-chips span {
+    padding: 4px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+.detail-help-link { color: var(--accent); font-size: 13px; }
+.detail-help-link:hover { text-decoration: underline; }
+
+/* ---------- Файлы и версии ---------- */
+.file-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 20px 24px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.file-card__info { min-width: 0; }
+.file-card__top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.file-card__name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.file-card__badge {
+    padding: 3px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+.file-card__meta { margin-top: 8px; color: var(--text-muted); font-size: 13px; }
+
+/* ---------- Адаптив ---------- */
+@media (max-width: 992px) {
+    .detail-bottom { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+    .detail-tabs { margin: 0 -16px 24px; padding: 0 16px; gap: 22px; }
+    .detail-tiles { grid-template-columns: minmax(0, 1fr); }
+    .file-card { flex-direction: column; align-items: stretch; }
+    .detail-info { padding: 18px; }
+}
